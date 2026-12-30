@@ -74,6 +74,7 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 
 ### TRAINING-10: Notes (User)
 
+- The note field is one line high when it is empty, and grows with the text. In iPhone size, a new workout with 3 sets and no note then fits on the screen together with the save button.
 - **When** I save a workout with a note of up to 2000 characters, also with several lines
 - **Then** the history shows the note with its line breaks
 - **When** I save a workout without a note
