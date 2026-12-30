@@ -1,0 +1,123 @@
+# Specification 0001: Training
+
+- **Status:** Draft, not approved
+- **Plan:** [0001-training.plan.md](../plans/0001-training.plan.md)
+
+A **workout** is one exercise done on one day, with one or more sets. A **set** is a weight in kg and a number of reps.
+
+Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude, still to be confirmed.
+
+## Workouts
+
+### TRAINING-1: Log a workout (User)
+
+- **Given** the exercise "Latzug" exists
+- **When** I log 3 sets for today: 40, 50 and 60 kg, each with 15 reps
+- **Then** the history of "Latzug" shows a workout with today's date and these 3 sets in this order
+
+### TRAINING-2: Same exercise twice on one day (User)
+
+- **Given** I logged a workout for "Latzug" today
+- **When** I log another workout for "Latzug" today
+- **Then** the history shows both workouts separately
+
+### TRAINING-3: Allowed weights (User)
+
+- **When** I log a set with 0 kg (for example pull-ups) or with a decimal weight such as 62.5 kg
+- **Then** the workout is saved with exactly this weight
+- **When** I log a set with a weight below 0 kg
+- **Then** nothing is saved and I see an error
+
+### TRAINING-4: Allowed dates (User)
+
+- **When** I open the form for a new workout
+- **Then** today's date is filled in
+- **When** I log a workout with a date in the past
+- **Then** it is saved with that date
+- **When** I log a workout with a date in the future, or change a workout to such a date
+- **Then** nothing is saved and I see an error
+
+### TRAINING-5: A workout must be complete (Proposal)
+
+- **When** I log a workout without any set, or a set without weight or with less than 1 rep
+- **Then** nothing is saved and I see an error
+
+### TRAINING-6: Change a workout (Proposal)
+
+- **Given** a saved workout
+- **When** I change its date, sets or note and save
+- **Then** the history shows only the new values
+
+### TRAINING-7: Delete a workout (Proposal)
+
+- **Given** a saved workout
+- **When** I delete it and confirm
+- **Then** it is gone for good, and all other workouts stay
+
+### TRAINING-8: Order of the history (Proposal)
+
+- **Given** workouts on several days
+- **When** I open the history
+- **Then** the newest day is at the top, and within one day the workout that was logged last is at the top
+
+### TRAINING-9: A new workout starts with the last one (User)
+
+- **Given** the newest workout of "Latzug" has the sets 40, 50 and 60 kg, each with 15 reps
+- **When** I open the form for a new workout of "Latzug"
+- **Then** it is filled with these 3 sets, today's date and an empty note
+- **Given** "Latzug" has no workout yet
+- **Then** the form has 3 sets with 15 reps each and no weight (Proposal)
+
+### TRAINING-10: Notes (User)
+
+- **When** I save a workout with a note of up to 2000 characters, also with several lines
+- **Then** the history shows the note with its line breaks
+- **When** I save a workout without a note
+- **Then** it is saved, and the history shows no note
+- **When** the note has more than 2000 characters
+- **Then** nothing is saved and I see an error
+
+## Exercises
+
+### TRAINING-11: Add an exercise (Proposal)
+
+- **When** I add an exercise with a name of 1 to 80 characters
+- **Then** it is in the list, without spaces at the start and end of the name, and it is selected
+- **When** the name is empty, has only spaces or is longer than 80 characters
+- **Then** nothing is saved and I see an error
+
+### TRAINING-12: The exercise already exists (User)
+
+- **Given** the exercise "Latzug" exists
+- **When** I add "latzug" or " LATZUG "
+- **Then** no new exercise is created, and the app suggests the existing "Latzug"
+- **When** I accept the suggestion
+- **Then** "Latzug" is selected, and I can log a workout
+- Upper and lower case never matter, also for umlauts: "Überzug" and "überzug" are the same.
+
+### TRAINING-13: Rename an exercise (User)
+
+- **Given** the exercise "Latzgu" with workouts
+- **When** I rename it to "Latzug"
+- **Then** it has the new name and keeps all its workouts
+- **When** I change only upper and lower case, for example "latzug" to "Latzug"
+- **Then** this works too (Proposal)
+- **When** another exercise already has the new name
+- **Then** nothing is changed and I see an error. The two exercises are not merged. (Proposal)
+- The rules for names in TRAINING-11 also apply here. (Proposal)
+
+### TRAINING-14: Delete an exercise (User)
+
+- **Given** the exercise "Latzug" with workouts
+- **When** I delete it and confirm
+- **Then** the exercise and all its workouts are gone for good, and other exercises stay
+
+## General
+
+### TRAINING-15: Language (User)
+
+- All text and error messages are in German. Numbers and dates are shown in German form, for example 62,5 and 30.12.2026.
+
+### TRAINING-16: What "today" means (Proposal)
+
+- "Today" is the current day in the time zone Europe/Berlin, also if the server runs in another time zone.
