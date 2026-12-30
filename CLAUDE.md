@@ -33,7 +33,7 @@ FastAPI + SQLite backend, plain HTML + Alpine.js + Chart.js frontend. Keep it li
 
 ## Code patterns
 
-Rules for all new code. The reasons are in `docs/adr/0005-code-structure.adr.md`. Code from before plan 0008 does not follow them yet.
+Rules for all code. The reasons are in `docs/adr/0005-code-structure.adr.md`.
 
 - Python: one router file per feature, Pydantic models in strict mode for input and output, FastAPI dependencies for the database connection and the clock, plain SQL without an ORM, mypy in strict mode.
 - JavaScript: one ES module per topic, types as JSDoc comments, no build step.
@@ -77,7 +77,9 @@ uv run pytest                                                                   
 uv run pytest -k test_training_4_future_date_is_rejected                            # one test
 uv run ruff check                                                                   # lint
 uv run ruff format                                                                  # format
+uv run --group browser mypy                                                         # Python type check
 npm ci && npm run lint                                                              # JavaScript, CSS and HTML lint
+npm run typecheck                                                                   # JavaScript type check
 docker compose up --build -d                                                        # run in Docker, with the data on a volume
 docker build -t fitness-tracker . && python3 ci/container.py check                  # check the container
 python3 ci/container.py start                                                       # test app for the browser tests (stop: ... stop)
@@ -88,13 +90,26 @@ Set `FITNESS_TRACKER_DB` to try things without touching the real data in `data/`
 
 ## Architecture
 
-- `create_app(db_path, clock)` in `fitness_tracker/app.py` holds all routes. Tests pass a temporary database and a fixed clock. "Today" comes only from that clock, converted to Europe/Berlin. `GET /api/exercises/{id}/template` pre-fills the form for a new workout and sends the server time (`X-Server-Time`), so that the page can follow midnight without trusting the clock or time zone of the phone (`berlinDay` in `app.js`).
-- The app answers only for `ALLOWED_HOSTS` in `app.py` (tests use `base_url="http://127.0.0.1"`), and sends a Content-Security-Policy without inline styles or scripts.
-- Each new form has a random `form_id`, unique in the database, so that repeating a save whose answer got lost stores nothing twice.
-- In the page, user actions go through `run()`, which disables the controls meanwhile. `reload()` fetches data again and never throws, so a failed reload is not mistaken for a failed save.
-- All rules are checked in the server (`validation.py`; the limit of 50 sets is repeated in `app.js`). The page sends unreadable input as typed, so that the server rejects it with its German message.
+Server, in `fitness_tracker/`:
+
+- `app.py`: `create_app(db_path, clock)` puts the app together: security headers, error handlers, page and static files. Tests pass a temporary database and a fixed clock.
+- One router file per feature, with its Pydantic models and SQL: `exercises.py`, `workouts.py`. `db.py` has the schema and the transaction.
+- `dependencies.py`: routes get the database (`with database() as conn:` is one transaction), the clock (`Now`, `Today`) and path ids from FastAPI. "Today" comes only from that clock, converted to Europe/Berlin.
+- `validation.py`: the base of all models and the checks that features share. A request body arrives as a `dict` and is read with `read(Model, body)` from `errors.py`, after the route has looked for the 404. A check is a `BeforeValidator` that raises `ValueError` with the German message, so that Pydantic's own English messages never appear. The order of the fields is the order of the checks.
 - Every error response is `{"message": <German text>}`, also for framework errors (handlers in `app.py`). The page shows `message` as it is. Raise `ApiError` for new errors.
+- Routers use `default_response_class=JSONResponse`: FastAPI's default writes some numbers differently.
+- The app answers only for `ALLOWED_HOSTS` in `app.py` (tests use `base_url="http://127.0.0.1"`), and sends a Content-Security-Policy without inline styles or scripts. The page and its files are sent with `Cache-Control: no-cache`, so that old and new modules never meet.
+- `GET /api/exercises/{id}/template` pre-fills the form for a new workout and sends the server time (`X-Server-Time`), so that the page can follow midnight without trusting the clock or time zone of the phone (`berlinDay` in `dates.js`).
+- Each new form has a random `form_id`, unique in the database, so that repeating a save whose answer got lost stores nothing twice.
+- All rules are checked in the server (the limit of 50 sets is repeated in `form.js`). The page sends unreadable input as typed, so that the server rejects it with its German message.
 - Change the schema only by appending to `MIGRATIONS` in `db.py` (versioned by `PRAGMA user_version`), so that existing data is kept.
 - Exercise names are unique through the `name_key` column (casefolded, NFC), because SQLite ignores only ASCII case.
-- The pipeline is `.github/workflows/pipeline.yml`, its scripts are in `ci/`. Its job names are required checks on `main`: do not rename them without telling the user. Node is used only for linting.
-- The page is `static/index.html` + `static/app.js`, without a build step. Show user text only with `x-text`, never as HTML. Browser dialogs and native date display would not be German, so the page has its own confirm dialog and draws the date itself over an invisible date input.
+
+Page, in `fitness_tracker/static/`, without a build step:
+
+- `index.html`, and ES modules by topic: `app.js` (entry, registers the component), `tracker.js` (the component), `form.js` (the workout form), `api.js` (server access), `dates.js`, `numbers.js`.
+- Types are JSDoc comments, checked by TypeScript (`tsconfig.json`). `types/page.d.ts` describes what is used of Alpine.js.
+- In the page, user actions go through `run()`, which disables the controls meanwhile. `reload()` fetches data again and never throws, so a failed reload is not mistaken for a failed save.
+- Show user text only with `x-text`, never as HTML. Browser dialogs and native date display would not be German, so the page has its own confirm dialog and draws the date itself over an invisible date input.
+
+Pipeline: `.github/workflows/pipeline.yml`, its scripts are in `ci/`. Its job names are required checks on `main`: do not rename them without telling the user. Node is used only for linting and type checks.

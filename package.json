@@ -1,12 +1,13 @@
 {
   "name": "fitness-tracker-lint",
   "private": true,
-  "description": "Linters for the page. The app has no build step and needs no Node.",
+  "description": "Checks for the page. The app has no build step and needs no Node.",
   "engines": {
     "node": "^22.22.0 || >=24.8.0"
   },
   "scripts": {
-    "lint": "node ci/biome.mjs && html-validate \"fitness_tracker/static/*.html\""
+    "lint": "node ci/biome.mjs && html-validate \"fitness_tracker/static/*.html\"",
+    "typecheck": "tsc -p ."
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
