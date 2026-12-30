@@ -31,6 +31,14 @@ FastAPI + SQLite backend, plain HTML + Alpine.js + Chart.js frontend. Keep it li
 - To see the status of all documents: `grep -rn "Status:" docs`
 - Write an ADR for every architectural decision (context, decision, consequences). Do not rewrite an accepted ADR: add a new one that supersedes it.
 
+## Code patterns
+
+Rules for all new code. The reasons are in `docs/adr/0005-code-structure.adr.md`. Code from before plan 0008 does not follow them yet.
+
+- Python: one router file per feature, Pydantic models in strict mode for input and output, FastAPI dependencies for the database connection and the clock, plain SQL without an ORM, mypy in strict mode.
+- JavaScript: one ES module per topic, types as JSDoc comments, no build step.
+- Python checks every rule. Checks in the page are only for convenience.
+
 ## Workflow for every new feature
 
 The user wants these steps for each new feature, in this order. The main session plans and coordinates; it does not write the feature code itself.
@@ -55,7 +63,7 @@ Both reviewers only report; they do not change code. If a test fails, change the
 6. Build pipeline: GitHub Actions, Docker image, tests and security checks
 7. Hosting: HTTPS, daily database backup, home screen icon
 
-Steps 1 to 5 are specified in this order: 0001 training (with notes), 0002 progress, 0003 body weight, 0004 export, 0005 login. The build pipeline is 0006 and is built right after 0001. Hosting is 0007. The German text belongs to each of them.
+Steps 1 to 5 are specified in this order: 0001 training (with notes), 0002 progress, 0003 body weight, 0004 export, 0005 login. The build pipeline is 0006 and is built right after 0001. Hosting is 0007. The code structure (plan 0008, ADR 0005) comes after 0006 and before 0002; it changes no behavior. The German text belongs to each of them.
 
 The first draft of the code was deleted on purpose. Every feature is built new from its approved specification.
 
