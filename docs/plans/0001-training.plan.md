@@ -21,11 +21,6 @@ The user logs an exercise at the gym: date, weight and reps for each set, and an
 
 ## Approach
 
-A first version of this feature is already in the code. After the specification is approved, the code is changed where it does not match, and backend tests are written from the rules. Then follow the code review and the security review.
+The feature is built new from the approved specification, together with the basic project setup. The backend tests are written from the rules. Then follow the code review and the security review.
 
-Known differences between the code and the draft specification:
-
-- Dates in the future are accepted (TRAINING-4, TRAINING-16).
-- Notes are limited to 500 characters and one line (TRAINING-10).
-- An existing exercise gives only an error, not a suggestion, and "Überzug" and "überzug" count as different (TRAINING-12).
-- Exercises cannot be renamed (TRAINING-13).
+Login comes later (0005), so until then the app must only be used on the local computer.
