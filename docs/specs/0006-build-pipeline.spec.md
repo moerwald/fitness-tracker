@@ -34,6 +34,8 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **Then** the check fails. Stored libraries such as Alpine.js are not checked. (Proposal)
 - **When** the lock file does not match the project file
 - **Then** the check fails (Proposal)
+- **When** a type check for Python or JavaScript finds an error
+- **Then** the check fails. This part is built with plan 0008. (User)
 
 ### PIPELINE-4: Backend tests (User)
 

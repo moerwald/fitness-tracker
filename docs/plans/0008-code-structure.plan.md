@@ -1,6 +1,6 @@
 # Plan 0008: Code structure
 
-- **Status:** Draft
+- **Status:** Approved
 - **Decision record:** [0005-code-structure.adr.md](../adr/0005-code-structure.adr.md)
 - **Specification:** none. No rule changes, and the app behaves exactly as before. Specifications 0001 and 0006 stay the contract.
 
@@ -16,7 +16,7 @@ After the pull requests for training (0001) and the build pipeline (0006) are me
 
 1. **Python:** Pydantic models, one router per feature, dependencies for the database connection and the clock, mypy in strict mode.
 2. **JavaScript:** split `app.js` into ES modules, add JSDoc types and the type check.
-3. **Build pipeline:** the code check also runs both type checks. For this, PIPELINE-3 in specification 0006 gets one more sentence: "When a type check for Python or JavaScript finds an error, then the check fails."
+3. **Build pipeline:** the code check also runs both type checks. This is the last part of PIPELINE-3 in specification 0006.
 4. **CLAUDE.md:** describe the new structure and the new commands.
 
 ## How we know that nothing changed
