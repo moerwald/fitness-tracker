@@ -11,16 +11,16 @@
   <script defer src="/static/vendor/alpine-3.17.6.min.js"></script>
 </head>
 <body>
-<main x-data="tracker" x-cloak @visibilitychange.document="refreshToday()">
+<main x-data="tracker" x-cloak @visibilitychange.document="onVisibility()">
   <h1>Fitness-Tracker</h1>
 
   <section class="card">
     <h2>Übung</h2>
-    <select aria-label="Übung" @change="select(Number($event.target.value))" :disabled="busy">
-      <option value="" disabled :selected="!selected"
-              x-text="exercises.length ? 'Übung wählen …' : 'Noch keine Übung'"></option>
+    <select aria-label="Übung" x-effect="showSelection($el)" @change="selectExercise($el)" :disabled="busy">
+      <option value="" disabled
+              x-text="exercisesLoaded && !exercises.length ? 'Noch keine Übung' : 'Übung wählen …'"></option>
       <template x-for="exercise in exercises" :key="exercise.id">
-        <option :value="exercise.id" :selected="exercise.id === selectedId" x-text="exercise.name"></option>
+        <option :value="exercise.id" x-text="exercise.name"></option>
       </template>
     </select>
 
@@ -33,7 +33,7 @@
     <template x-if="selected && renaming !== null">
       <form class="stack" novalidate @submit.prevent="rename()">
         <label>Neuer Name
-          <input x-model="renaming" autocomplete="off" x-init="$el.focus()">
+          <input x-model="renaming" autocomplete="off" x-init="$el.focus()" :disabled="busy">
         </label>
         <p class="error" role="alert" x-show="renameError" x-text="renameError"></p>
         <div class="row">
@@ -46,13 +46,14 @@
     <form class="stack" novalidate @submit.prevent="addExercise()">
       <label for="new-name">Neue Übung</label>
       <div class="row nowrap">
-        <input id="new-name" x-model="newName" autocomplete="off" @input="addError = ''; suggestion = null">
+        <input id="new-name" x-model="newName" autocomplete="off" :disabled="busy"
+               @input="addError = ''; suggestion = null">
         <button :disabled="busy">Hinzufügen</button>
       </div>
       <p class="error" role="alert" x-show="addError" x-text="addError"></p>
       <template x-if="suggestion">
         <div class="row">
-          <button type="button" class="primary wrap" @click="acceptSuggestion()"
+          <button type="button" class="primary wrap" @click="acceptSuggestion()" :disabled="busy"
                   x-text="`„${suggestion.name}“ auswählen`"></button>
           <button type="button" @click="suggestion = null; addError = ''">Abbrechen</button>
         </div>
@@ -60,10 +61,18 @@
     </form>
   </section>
 
+  <div class="card" role="alert" x-show="loadError">
+    <p class="error wrap" x-text="loadError"></p>
+    <div class="row">
+      <button type="button" @click="retry()" :disabled="busy">Erneut laden</button>
+    </div>
+  </div>
+
   <template x-if="form">
     <section class="card" x-ref="formCard">
       <h2 x-text="form.id ? 'Training ändern' : 'Neues Training'"></h2>
-      <form class="stack" novalidate @submit.prevent="save()">
+      <form novalidate @submit.prevent="save()" @input="startTyping($event)">
+      <fieldset class="stack plain" :disabled="busy">
         <label for="date">Datum</label>
         <div class="date">
           <span aria-hidden="true" x-text="germanDate(form.date) || 'Datum wählen'"></span>
@@ -80,25 +89,28 @@
               <input class="reps" x-model="set.reps" inputmode="numeric" autocomplete="off">
             </label>
             <button type="button" class="remove" :aria-label="`Satz ${index + 1} entfernen`"
-                    @click="form.sets.splice(index, 1)">✕</button>
+                    @click="removeSet(index)">✕</button>
           </fieldset>
         </template>
-        <button type="button" @click="addSet()">+ Satz</button>
+        <button type="button" @click="addSet()" :disabled="form.sets.length >= maxSets"
+                x-text="form.sets.length >= maxSets ? `Höchstens ${maxSets} Sätze` : '+ Satz'"></button>
 
         <label>Notiz (optional)
-          <textarea rows="3" x-model="form.note"></textarea>
+          <textarea rows="1" x-model="form.note" x-effect="fit($el, form.note)"
+                    @resize.window="fit($el)"></textarea>
         </label>
-        <small :class="{ error: noteLength > 2000 }"
+        <small x-show="noteLength" :class="{ error: noteLength > 2000 }"
                x-text="`${noteLength} / 2000 Zeichen` + (noteLength > 2000 ? ' – zu lang' : '')"></small>
 
         <p class="error" role="alert" x-show="formError" x-text="formError"></p>
         <div class="row">
-          <button class="primary grow" :disabled="busy"
+          <button class="primary grow"
                   x-text="form.id ? 'Änderung speichern' : 'Training speichern'"></button>
           <template x-if="form.id">
             <button type="button" @click="cancelEdit()">Abbrechen</button>
           </template>
         </div>
+      </fieldset>
       </form>
     </section>
   </template>
@@ -119,7 +131,7 @@
             <p class="note" x-text="workout.note"></p>
           </template>
           <div class="row">
-            <button type="button" @click="edit(workout)">Ändern</button>
+            <button type="button" @click="edit(workout)" :disabled="busy">Ändern</button>
             <button type="button" class="danger" @click="deleteWorkout(workout)" :disabled="busy">Löschen</button>
           </div>
         </article>
@@ -131,10 +143,10 @@
 
   <dialog x-ref="confirm">
     <form method="dialog">
-      <p class="wrap" x-text="question"></p>
+      <p class="wrap" x-text="dialog.question"></p>
       <div class="row">
-        <button value="no" autofocus>Abbrechen</button>
-        <button value="yes" class="danger">Löschen</button>
+        <button value="no" autofocus x-text="dialog.no"></button>
+        <button value="yes" class="danger" x-text="dialog.yes"></button>
       </div>
     </form>
   </dialog>

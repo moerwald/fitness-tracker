@@ -27,5 +27,6 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def client(db_path, clock):
-    with TestClient(create_app(db_path=db_path, clock=clock)) as test_client:
+    app = create_app(db_path=db_path, clock=clock)
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client

@@ -23,7 +23,9 @@ MIGRATIONS = [
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             exercise_id INTEGER NOT NULL REFERENCES exercise (id) ON DELETE CASCADE,
             day TEXT NOT NULL,
-            note TEXT NOT NULL
+            note TEXT NOT NULL,
+            -- ID of the form that created it: a repeated request adds nothing.
+            form_id TEXT UNIQUE
         )
         """,
         "CREATE INDEX workout_history ON workout (exercise_id, day, id)",
@@ -45,7 +47,7 @@ def path_from_env() -> Path:
 
 
 def migrate(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Closing without COMMIT rolls back, so a failed migration changes nothing.
     with closing(sqlite3.connect(path, isolation_level=None)) as conn:
         conn.execute("BEGIN IMMEDIATE")

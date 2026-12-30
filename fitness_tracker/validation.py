@@ -7,8 +7,10 @@ from fitness_tracker.errors import ApiError
 
 MAX_NAME_LENGTH = 80
 MAX_NOTE_LENGTH = 2000
-# Largest whole number that the page can show exactly.
-MAX_REPS = 2**53 - 1
+MAX_WEIGHT = 1000
+MAX_REPS = 1000
+MAX_SETS = 50  # also in static/app.js
+MAX_FORM_ID_LENGTH = 100
 
 
 def _is_text(value: object) -> bool:
@@ -23,7 +25,8 @@ def _is_text(value: object) -> bool:
 
 def parse_name(value: object) -> str:
     name = unicodedata.normalize("NFC", value).strip() if _is_text(value) else ""
-    if not name:
+    # Control, format, separator and mark characters alone show nothing.
+    if all(unicodedata.category(char)[0] in "CZM" for char in name):
         raise ApiError("Bitte einen Namen für die Übung eingeben.")
     if len(name) > MAX_NAME_LENGTH:
         raise ApiError(f"Der Name darf höchstens {MAX_NAME_LENGTH} Zeichen haben.")
@@ -58,13 +61,15 @@ def parse_note(value: object) -> str:
 
 
 def _parse_weight(value: object, number: int) -> float:
-    try:
-        if type(value) not in (int, float) or not math.isfinite(value):
-            raise ApiError(f"Satz {number}: Bitte ein Gewicht in kg eingeben.")
-    except OverflowError:
-        raise ApiError(f"Satz {number}: Das Gewicht ist zu groß.") from None
+    # Not math.isfinite for whole numbers: huge ones overflow it.
+    if type(value) not in (int, float) or (
+        type(value) is float and not math.isfinite(value)
+    ):
+        raise ApiError(f"Satz {number}: Bitte ein Gewicht in kg eingeben.")
     if value < 0:
         raise ApiError(f"Satz {number}: Das Gewicht darf nicht unter 0 kg liegen.")
+    if value > MAX_WEIGHT:
+        raise ApiError(f"Satz {number}: Erlaubt sind höchstens {MAX_WEIGHT} kg.")
     return float(value) + 0.0  # turns -0.0 into 0.0
 
 
@@ -74,13 +79,17 @@ def _parse_reps(value: object, number: int) -> int:
             f"Satz {number}: Bitte die Wiederholungen als ganze Zahl ab 1 eingeben."
         )
     if value > MAX_REPS:
-        raise ApiError(f"Satz {number}: Zu viele Wiederholungen.")
+        raise ApiError(
+            f"Satz {number}: Erlaubt sind höchstens {MAX_REPS} Wiederholungen."
+        )
     return value
 
 
 def parse_sets(value: object) -> list[tuple[float, int]]:
     if not isinstance(value, list) or not value:
         raise ApiError("Ein Training braucht mindestens einen Satz.")
+    if len(value) > MAX_SETS:
+        raise ApiError(f"Ein Training darf höchstens {MAX_SETS} Sätze haben.")
     result = []
     for number, item in enumerate(value, 1):
         if not isinstance(item, dict):
@@ -88,3 +97,12 @@ def parse_sets(value: object) -> list[tuple[float, int]]:
         weight = _parse_weight(item.get("weight"), number)
         result.append((weight, _parse_reps(item.get("reps"), number)))
     return result
+
+
+def parse_form_id(value: object) -> str | None:
+    """Optional ID of the filled form, so that a repeated request stores nothing."""
+    if value is None:
+        return None
+    if not _is_text(value) or not 0 < len(value) <= MAX_FORM_ID_LENGTH:
+        raise ApiError("Die Anfrage ist ungültig.")
+    return value

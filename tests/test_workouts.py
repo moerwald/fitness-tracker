@@ -25,7 +25,7 @@ def test_training_2_two_workouts_on_one_day_stay_separate(client):
     assert [w["sets"] for w in workouts] == [sets((50, 12)), sets((40, 15))]
 
 
-@pytest.mark.parametrize("weight", [0, 62.5, 1.25, 0.1])
+@pytest.mark.parametrize("weight", [0, 62.5, 1.25, 0.1, 999.5, 1000])
 def test_training_3_zero_and_decimal_weights_are_saved_exactly(client, weight):
     exercise = add_exercise(client)
 
@@ -38,8 +38,20 @@ def test_training_3_zero_and_decimal_weights_are_saved_exactly(client, weight):
 def test_training_3_negative_weight_is_rejected(client, weight):
     exercise = add_exercise(client)
 
-    assert_error(log(client, exercise, workout_sets=sets((40, 10), (weight, 10))))
+    response = log(client, exercise, workout_sets=sets((40, 10), (weight, 10)))
 
+    assert_error(response, "unter 0 kg")
+
+    assert history(client, exercise) == []
+
+
+@pytest.mark.parametrize("weight", [1000.5, 1001, 10**400])
+def test_training_3_weight_above_1000_is_rejected(client, weight):
+    exercise = add_exercise(client)
+
+    response = log(client, exercise, workout_sets=sets((40, 10), (weight, 10)))
+
+    assert_error(response, "höchstens 1000 kg")
     assert history(client, exercise) == []
 
 
@@ -64,7 +76,7 @@ def test_training_4_past_date_is_saved(client, day):
 def test_training_4_future_date_is_rejected(client, day):
     exercise = add_exercise(client)
 
-    assert_error(log(client, exercise, date=day))
+    assert_error(log(client, exercise, date=day), "Zukunft")
 
     assert history(client, exercise) == []
 
@@ -79,7 +91,7 @@ def test_training_4_change_to_future_date_is_rejected(client):
         json={"date": "2026-12-31", "sets": sets((99, 1)), "note": "neu"},
     )
 
-    assert_error(response)
+    assert_error(response, "Zukunft")
     assert history(client, exercise) == before
 
 
@@ -89,36 +101,45 @@ def test_training_4_change_to_future_date_is_rejected(client):
 def test_training_4_missing_or_invalid_date_is_rejected(client, day):
     exercise = add_exercise(client)
 
-    assert_error(log(client, exercise, date=day))
+    assert_error(log(client, exercise, date=day), "gültiges Datum")
 
     assert history(client, exercise) == []
 
 
+SET = {"weight": 40, "reps": 10}
+NO_SET = "mindestens einen Satz"
+BAD_SET = "Satz 1 ist ungültig"
+NO_WEIGHT = "Satz 1: Bitte ein Gewicht"
+NO_REPS = "Satz 1: Bitte die Wiederholungen"
+
 INCOMPLETE_SETS = {
-    "no sets": [],
-    "sets is null": None,
-    "sets not a list": "3x15",
-    "set not an object": [40],
-    "weight missing": [{"reps": 10}],
-    "weight null": [{"weight": None, "reps": 10}],
-    "weight empty": [{"weight": "", "reps": 10}],
-    "weight text": [{"weight": "schwer", "reps": 10}],
-    "weight boolean": [{"weight": True, "reps": 10}],
-    "reps missing": [{"weight": 40}],
-    "reps null": [{"weight": 40, "reps": None}],
-    "reps zero": [{"weight": 40, "reps": 0}],
-    "reps negative": [{"weight": 40, "reps": -3}],
-    "reps fraction": [{"weight": 40, "reps": 0.5}],
-    "reps text": [{"weight": 40, "reps": "15"}],
-    "reps boolean": [{"weight": 40, "reps": True}],
-    "reps huge": [{"weight": 40, "reps": 10**30}],
-    "weight huge": [{"weight": 10**400, "reps": 10}],
-    "second set incomplete": [{"weight": 40, "reps": 10}, {"weight": 50}],
+    "no sets": ([], NO_SET),
+    "sets is null": (None, NO_SET),
+    "sets not a list": ("3x15", NO_SET),
+    "set not an object": ([40], BAD_SET),
+    "weight missing": ([{"reps": 10}], NO_WEIGHT),
+    "weight null": ([{"weight": None, "reps": 10}], NO_WEIGHT),
+    "weight empty": ([{"weight": "", "reps": 10}], NO_WEIGHT),
+    "weight text": ([{"weight": "schwer", "reps": 10}], NO_WEIGHT),
+    "weight boolean": ([{"weight": True, "reps": 10}], NO_WEIGHT),
+    "reps missing": ([{"weight": 40}], NO_REPS),
+    "reps null": ([{"weight": 40, "reps": None}], NO_REPS),
+    "reps zero": ([{"weight": 40, "reps": 0}], NO_REPS),
+    "reps negative": ([{"weight": 40, "reps": -3}], NO_REPS),
+    "reps fraction": ([{"weight": 40, "reps": 0.5}], NO_REPS),
+    "reps text": ([{"weight": 40, "reps": "15"}], NO_REPS),
+    "reps boolean": ([{"weight": 40, "reps": True}], NO_REPS),
+    "reps 1001": ([{"weight": 40, "reps": 1001}], "höchstens 1000 Wiederholungen"),
+    "reps huge": ([{"weight": 40, "reps": 10**30}], "höchstens 1000 Wiederholungen"),
+    "51 sets": ([SET] * 51, "höchstens 50 Sätze"),
+    "second set incomplete": ([SET, {"weight": 50}], "Satz 2: Bitte die Wieder"),
 }
 
 
-@pytest.mark.parametrize("bad", INCOMPLETE_SETS.values(), ids=INCOMPLETE_SETS.keys())
-def test_training_5_incomplete_workout_is_rejected(client, bad):
+@pytest.mark.parametrize(
+    ("bad", "keyword"), INCOMPLETE_SETS.values(), ids=INCOMPLETE_SETS.keys()
+)
+def test_training_5_incomplete_or_unrealistic_workout_is_rejected(client, bad, keyword):
     exercise = add_exercise(client)
 
     response = client.post(
@@ -126,8 +147,21 @@ def test_training_5_incomplete_workout_is_rejected(client, bad):
         json={"date": TODAY, "sets": bad},
     )
 
-    assert_error(response)
+    assert_error(response, keyword)
     assert history(client, exercise) == []
+
+
+@pytest.mark.parametrize(
+    "workout_sets",
+    [sets((40, 1)), sets((40, 1000)), sets((40, 10)) * 50, sets((1000, 1000)) * 50],
+    ids=["1 rep", "1000 reps", "50 sets", "all at the limit"],
+)
+def test_training_5_workout_at_the_limits_is_saved(client, workout_sets):
+    exercise = add_exercise(client)
+
+    assert log(client, exercise, workout_sets=workout_sets).status_code == 201
+
+    assert history(client, exercise)[0]["sets"] == workout_sets
 
 
 @pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999"])
@@ -141,7 +175,7 @@ def test_training_5_weight_that_is_no_number_is_rejected(client, number):
         headers={"Content-Type": "application/json"},
     )
 
-    assert_error(response)
+    assert_error(response, NO_WEIGHT)
     assert history(client, exercise) == []
 
 
@@ -163,13 +197,17 @@ def test_training_6_invalid_change_changes_nothing(client):
     workout = log(client, exercise, note="alt").json()
     before = history(client, exercise)
 
-    for bad in (
-        {"date": TODAY, "sets": []},
-        {"date": TODAY, "sets": sets((40, 0))},
-        {"date": TODAY, "sets": sets((-1, 5))},
-        {"date": TODAY, "sets": sets((40, 5)), "note": "x" * 2001},
+    for bad, keyword in (
+        ({"sets": []}, NO_SET),
+        ({"sets": sets((40, 0))}, NO_REPS),
+        ({"sets": sets((-1, 5))}, "unter 0 kg"),
+        ({"sets": sets((1001, 5))}, "höchstens 1000 kg"),
+        ({"sets": sets((40, 1001))}, "höchstens 1000 Wiederholungen"),
+        ({"sets": sets((40, 5)) * 51}, "höchstens 50 Sätze"),
+        ({"note": "x" * 2001}, "Notiz"),
     ):
-        assert_error(client.put(f"/api/workouts/{workout['id']}", json=bad))
+        body = {"date": TODAY, "sets": sets((40, 5)), **bad}
+        assert_error(client.put(f"/api/workouts/{workout['id']}", json=body), keyword)
 
     assert history(client, exercise) == before
 
@@ -179,7 +217,7 @@ def test_training_6_change_of_missing_workout_is_an_error(client):
         "/api/workouts/999", json={"date": TODAY, "sets": sets((1, 1))}
     )
 
-    assert_error(response, 404)
+    assert_error(response, "Training gibt es nicht", 404)
 
 
 def test_training_7_delete_removes_only_that_workout(client):
@@ -196,7 +234,8 @@ def test_training_7_delete_removes_only_that_workout(client):
     assert response.status_code == 204
     assert history(client, exercise) == kept
     assert history(client, other) == other_history
-    assert_error(client.delete(f"/api/workouts/{gone['id']}"), 404)
+    again = client.delete(f"/api/workouts/{gone['id']}")
+    assert_error(again, "Training gibt es nicht", 404)
 
 
 def test_training_8_newest_day_first_then_logged_last_first(client):
@@ -228,6 +267,16 @@ def test_training_9_form_is_filled_with_the_newest_workout(client):
         "note": "",
         "sets": sets((40, 15), (50, 15), (60, 15)),
     }
+
+
+def test_training_9_two_on_the_newest_day_takes_the_one_logged_last(client):
+    exercise = add_exercise(client)
+    log(client, exercise, workout_sets=sets((40, 15), (50, 15)))
+    log(client, exercise, workout_sets=sets((70, 8)))
+
+    template = client.get(f"/api/exercises/{exercise['id']}/template").json()
+
+    assert template["sets"] == sets((70, 8))
 
 
 def test_training_9_first_workout_has_3_sets_of_15_without_weight(client):
@@ -279,7 +328,7 @@ def test_training_10_note_with_2000_characters_is_saved(client, note):
 def test_training_10_too_long_or_invalid_note_is_rejected(client, note):
     exercise = add_exercise(client)
 
-    assert_error(log(client, exercise, note=note))
+    assert_error(log(client, exercise, note=note), "Notiz")
 
     assert history(client, exercise) == []
 
@@ -287,6 +336,7 @@ def test_training_10_too_long_or_invalid_note_is_rejected(client, note):
 def test_training_1_unknown_exercise_is_an_error(client):
     unknown = {"id": 999}
 
-    assert_error(log(client, unknown), 404)
-    assert_error(client.get("/api/exercises/999/workouts"), 404)
-    assert_error(client.get("/api/exercises/999/template"), 404)
+    missing = "Übung gibt es nicht"
+    assert_error(log(client, unknown), missing, 404)
+    assert_error(client.get("/api/exercises/999/workouts"), missing, 404)
+    assert_error(client.get("/api/exercises/999/template"), missing, 404)

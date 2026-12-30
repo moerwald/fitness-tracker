@@ -30,13 +30,12 @@ def names(client):
     return [exercise["name"] for exercise in client.get("/api/exercises").json()]
 
 
-def assert_error(response, status=None):
-    """An error answers with a German message, not with a framework message."""
+def assert_error(response, keyword, status=None):
+    """The request was refused with a German message that names the reason."""
     if status is None:
         assert 400 <= response.status_code < 500, response.text
     else:
         assert response.status_code == status, response.text
     body = response.json()
     assert "detail" not in body
-    assert isinstance(body["message"], str) and body["message"]
-    return body["message"]
+    assert keyword in body["message"]

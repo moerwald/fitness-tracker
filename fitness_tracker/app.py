@@ -1,3 +1,5 @@
+import logging
+import re
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -5,7 +7,7 @@ from pathlib import Path
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -17,6 +19,20 @@ from fitness_tracker.errors import ApiError
 
 STATIC = Path(__file__).parent / "static"
 TIME_ZONE = "Europe/Berlin"
+
+# Requests for other host names are refused, against DNS rebinding.
+# Hosting has to add its domain here.
+ALLOWED_HOSTS = ("127.0.0.1", "localhost")
+ALLOWED_HOST = re.compile(f"({'|'.join(map(re.escape, ALLOWED_HOSTS))})(:[0-9]+)?")
+
+# 'unsafe-eval' is needed by Alpine.js.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-eval';"
+    " style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none';"
+    " form-action 'self'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 # The upper limit is SQLite's largest integer.
 Id = Annotated[int, PathParam(ge=1, le=2**63 - 1)]
@@ -71,6 +87,30 @@ def _history(conn: sqlite3.Connection, exercise_id: int) -> list[dict]:
     return list(workouts.values())
 
 
+def _repeated_workout(
+    conn: sqlite3.Connection,
+    form_id: str,
+    exercise_id: int,
+    content: tuple[str, str, list[tuple[float, int]]],
+) -> dict:
+    """The answer for a form that has already created a workout."""
+    query = "SELECT id, exercise_id FROM workout WHERE form_id = ?"
+    row = conn.execute(query, (form_id,)).fetchone()
+    workout = next(
+        w for w in _history(conn, row["exercise_id"]) if w["id"] == row["id"]
+    )
+    sets = [(s["weight"], s["reps"]) for s in workout["sets"]]
+    stored = (workout["date"], workout["note"], sets)
+    if (row["exercise_id"], stored) != (exercise_id, content):
+        raise ApiError(
+            "Dieses Training wurde schon mit anderen Werten gespeichert. Erneut"
+            " speichern, um es zu ändern.",
+            409,
+            id=row["id"],
+        )
+    return {"id": row["id"]}
+
+
 def _insert_sets(
     conn: sqlite3.Connection, workout_id: int, sets: list[tuple[float, int]]
 ) -> None:
@@ -89,8 +129,8 @@ def create_app(
     # The generated API docs are English and load scripts from other servers.
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
-    def today() -> date:
-        return clock().astimezone(ZoneInfo(TIME_ZONE)).date()
+    def today(now: datetime | None = None) -> date:
+        return (now or clock()).astimezone(ZoneInfo(TIME_ZONE)).date()
 
     def parse_workout(body: dict) -> tuple[str, str, list[tuple[float, int]]]:
         return (
@@ -98,6 +138,20 @@ def create_app(
             validation.parse_note(body.get("note")),
             validation.parse_sets(body.get("sets")),
         )
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        if not ALLOWED_HOST.fullmatch(request.headers.get("host", "")):
+            response = JSONResponse({"message": INVALID_REQUEST}, 400)
+        else:
+            try:
+                response = await call_next(request)
+            except Exception:
+                # Handled here, so that this answer gets the headers too.
+                logging.getLogger("uvicorn.error").exception("Request failed")
+                response = JSONResponse({"message": "Fehler auf dem Server."}, 500)
+        response.headers.update(SECURITY_HEADERS)
+        return response
 
     @app.exception_handler(ApiError)
     def api_error(request: Request, error: ApiError):
@@ -111,10 +165,6 @@ def create_app(
     def http_error(request: Request, error: HTTPException):
         message = HTTP_MESSAGES.get(error.status_code, INVALID_REQUEST)
         return JSONResponse({"message": message}, error.status_code, error.headers)
-
-    @app.exception_handler(Exception)
-    def server_error(request: Request, error: Exception):
-        return JSONResponse({"message": "Fehler auf dem Server."}, 500)
 
     @app.get("/api/exercises")
     def list_exercises():
@@ -163,7 +213,7 @@ def create_app(
             return _history(conn, exercise_id)
 
     @app.get("/api/exercises/{exercise_id}/template")
-    def new_workout_template(exercise_id: Id):
+    def new_workout_template(exercise_id: Id, response: Response):
         """What the form for a new workout is filled with."""
         with db.connect(path) as conn:
             _require_exercise(conn, exercise_id)
@@ -172,17 +222,26 @@ def create_app(
             sets = workouts[0]["sets"]
         else:
             sets = [{"weight": None, "reps": 15} for _ in range(3)]
-        return {"date": today().isoformat(), "note": "", "sets": sets}
+        now = clock()
+        # The page follows midnight with this, whatever the phone's clock says.
+        response.headers["X-Server-Time"] = str(int(now.timestamp() * 1000))
+        return {"date": today(now).isoformat(), "note": "", "sets": sets}
 
     @app.post("/api/exercises/{exercise_id}/workouts", status_code=201)
     def add_workout(exercise_id: Id, body: dict):
         with db.connect(path) as conn:
             _require_exercise(conn, exercise_id)
             day, note, sets = parse_workout(body)
-            workout_id = conn.execute(
-                "INSERT INTO workout (exercise_id, day, note) VALUES (?, ?, ?)",
-                (exercise_id, day, note),
-            ).lastrowid
+            form_id = validation.parse_form_id(body.get("form_id"))
+            try:
+                workout_id = conn.execute(
+                    "INSERT INTO workout (exercise_id, day, note, form_id)"
+                    " VALUES (?, ?, ?, ?)",
+                    (exercise_id, day, note, form_id),
+                ).lastrowid
+            except sqlite3.IntegrityError:
+                content = (day, note, sets)
+                return _repeated_workout(conn, form_id, exercise_id, content)
             _insert_sets(conn, workout_id, sets)
             return {"id": workout_id}
 

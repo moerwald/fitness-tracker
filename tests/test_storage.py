@@ -9,11 +9,11 @@ from fitness_tracker.db import MIGRATIONS
 
 
 def test_data_survives_a_restart(db_path, clock):
-    first = TestClient(create_app(db_path, clock))
+    first = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
     exercise = add_exercise(first)
     log(first, exercise, note="bleibt")
 
-    second = TestClient(create_app(db_path, clock))
+    second = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
 
     assert history(second, exercise)[0]["note"] == "bleibt"
     with sqlite3.connect(db_path) as conn:
@@ -32,7 +32,7 @@ def test_database_path_comes_from_the_environment(tmp_path, monkeypatch):
     path = tmp_path / "neu" / "env.db"
     monkeypatch.setenv("FITNESS_TRACKER_DB", str(path))
 
-    add_exercise(TestClient(create_app()))
+    add_exercise(TestClient(create_app(), base_url="http://127.0.0.1"))
 
     assert path.exists()
 

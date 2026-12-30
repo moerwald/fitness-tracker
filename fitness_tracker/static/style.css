@@ -52,6 +52,7 @@ h1, h2, h3, p, li, .wrap, option { overflow-wrap: anywhere; }
 .row.nowrap { flex-wrap: nowrap; }
 .stack .row { margin-top: 0; }
 .grow { flex: 1; }
+.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
 
 input, select, textarea, button, .date {
   font: inherit;
@@ -68,7 +69,7 @@ input, select, textarea {
   padding: 0.5rem 0.625rem;
 }
 
-textarea { resize: vertical; }
+textarea { resize: none; overflow: hidden; }
 
 button { padding: 0.5rem 0.875rem; cursor: pointer; max-width: 100%; }
 button:disabled { opacity: 0.6; }
