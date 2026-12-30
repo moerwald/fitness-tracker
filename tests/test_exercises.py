@@ -1,6 +1,7 @@
 import unicodedata
 
 import pytest
+from fastapi.testclient import TestClient
 from helpers import add_exercise, assert_error, history, log, names, sets
 
 
@@ -13,7 +14,9 @@ from helpers import add_exercise, assert_error, history, log, names, sets
         (" " + "y" * 80 + " ", "y" * 80),
     ],
 )
-def test_training_11_exercise_is_added_without_outer_spaces(client, given, stored):
+def test_training_11_exercise_is_added_without_outer_spaces(
+    client: TestClient, given: str, stored: str
+) -> None:
     exercise = add_exercise(client, given)
 
     assert exercise["name"] == stored
@@ -31,7 +34,9 @@ INVALID_NAMES = [
 
 
 @pytest.mark.parametrize(("name", "keyword"), INVALID_NAMES)
-def test_training_11_invalid_name_is_rejected(client, name, keyword):
+def test_training_11_invalid_name_is_rejected(
+    client: TestClient, name: object, keyword: str
+) -> None:
     assert_error(client.post("/api/exercises", json={"name": name}), keyword)
 
     assert names(client) == []
@@ -52,7 +57,9 @@ def test_training_11_invalid_name_is_rejected(client, name, keyword):
         ("Überzug", unicodedata.normalize("NFD", "überzug")),
     ],
 )
-def test_training_12_existing_exercise_is_suggested(client, existing, added):
+def test_training_12_existing_exercise_is_suggested(
+    client: TestClient, existing: str, added: str
+) -> None:
     exercise = add_exercise(client, existing)
 
     response = client.post("/api/exercises", json={"name": added})
@@ -62,14 +69,14 @@ def test_training_12_existing_exercise_is_suggested(client, existing, added):
     assert names(client) == [existing]
 
 
-def test_training_12_suggested_exercise_can_be_used_to_log(client):
+def test_training_12_suggested_exercise_can_be_used_to_log(client: TestClient) -> None:
     add_exercise(client, "Latzug")
     suggestion = client.post("/api/exercises", json={"name": "latzug"}).json()
 
     assert log(client, suggestion["existing"]).status_code == 201
 
 
-def test_training_13_rename_keeps_all_workouts(client):
+def test_training_13_rename_keeps_all_workouts(client: TestClient) -> None:
     exercise = add_exercise(client, "Latzgu")
     log(client, exercise, workout_sets=sets((40, 15)))
     log(client, exercise, date="2026-12-01", note="alt")
@@ -86,7 +93,9 @@ def test_training_13_rename_keeps_all_workouts(client):
 @pytest.mark.parametrize(
     ("old", "new"), [("latzug", "Latzug"), ("überzug", "Überzug"), ("Dips", "Dips")]
 )
-def test_training_13_rename_can_change_only_case(client, old, new):
+def test_training_13_rename_can_change_only_case(
+    client: TestClient, old: str, new: str
+) -> None:
     exercise = add_exercise(client, old)
 
     response = client.put(f"/api/exercises/{exercise['id']}", json={"name": new})
@@ -96,7 +105,9 @@ def test_training_13_rename_can_change_only_case(client, old, new):
 
 
 @pytest.mark.parametrize("new", ["Überzug", "überzug", " ÜBERZUG "])
-def test_training_13_rename_to_other_exercise_changes_nothing(client, new):
+def test_training_13_rename_to_other_exercise_changes_nothing(
+    client: TestClient, new: str
+) -> None:
     other = add_exercise(client, "Überzug")
     exercise = add_exercise(client, "Rudern")
     log(client, exercise, workout_sets=sets((40, 15)))
@@ -110,7 +121,9 @@ def test_training_13_rename_to_other_exercise_changes_nothing(client, new):
     assert (history(client, exercise), history(client, other)) == before
 
 
-def test_training_13_after_a_rename_only_the_new_name_is_taken(client):
+def test_training_13_after_a_rename_only_the_new_name_is_taken(
+    client: TestClient,
+) -> None:
     exercise = add_exercise(client, "Latzgu")
     client.put(f"/api/exercises/{exercise['id']}", json={"name": "Latzug"})
 
@@ -123,7 +136,9 @@ def test_training_13_after_a_rename_only_the_new_name_is_taken(client):
 
 
 @pytest.mark.parametrize(("name", "keyword"), INVALID_NAMES)
-def test_training_13_rename_to_invalid_name_is_rejected(client, name, keyword):
+def test_training_13_rename_to_invalid_name_is_rejected(
+    client: TestClient, name: object, keyword: str
+) -> None:
     exercise = add_exercise(client, "Rudern")
 
     response = client.put(f"/api/exercises/{exercise['id']}", json={"name": name})
@@ -132,13 +147,15 @@ def test_training_13_rename_to_invalid_name_is_rejected(client, name, keyword):
     assert names(client) == ["Rudern"]
 
 
-def test_training_13_rename_of_missing_exercise_is_an_error(client):
+def test_training_13_rename_of_missing_exercise_is_an_error(client: TestClient) -> None:
     response = client.put("/api/exercises/999", json={"name": "Neu"})
 
     assert_error(response, "Übung gibt es nicht", 404)
 
 
-def test_training_14_delete_removes_exercise_and_its_workouts(client):
+def test_training_14_delete_removes_exercise_and_its_workouts(
+    client: TestClient,
+) -> None:
     exercise = add_exercise(client, "Latzug")
     other = add_exercise(client, "Rudern")
     workout = log(client, exercise).json()

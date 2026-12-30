@@ -1,14 +1,15 @@
 import sqlite3
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import add_exercise, history, log
+from helpers import Clock, add_exercise, history, log
 
 from fitness_tracker.app import create_app
 from fitness_tracker.db import MIGRATIONS
 
 
-def test_training_19_data_survives_a_restart(db_path, clock):
+def test_training_19_data_survives_a_restart(db_path: Path, clock: Clock) -> None:
     first = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
     exercise = add_exercise(first)
     log(first, exercise, note="bleibt")
@@ -20,7 +21,7 @@ def test_training_19_data_survives_a_restart(db_path, clock):
         assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
 
 
-def test_training_20_newer_database_is_not_touched(db_path):
+def test_training_20_newer_database_is_not_touched(db_path: Path) -> None:
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA user_version = 999")
     before = db_path.read_bytes()
@@ -31,7 +32,9 @@ def test_training_20_newer_database_is_not_touched(db_path):
     assert db_path.read_bytes() == before
 
 
-def test_training_21_database_path_comes_from_the_environment(tmp_path, monkeypatch):
+def test_training_21_database_path_comes_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = tmp_path / "neu" / "env.db"
     monkeypatch.setenv("FITNESS_TRACKER_DB", str(path))
 
@@ -40,7 +43,9 @@ def test_training_21_database_path_comes_from_the_environment(tmp_path, monkeypa
     assert path.exists()
 
 
-def test_training_12_database_itself_rejects_a_duplicate(client, db_path):
+def test_training_12_database_itself_rejects_a_duplicate(
+    client: TestClient, db_path: Path
+) -> None:
     add_exercise(client, "Überzug")
 
     with sqlite3.connect(db_path) as conn, pytest.raises(sqlite3.IntegrityError):

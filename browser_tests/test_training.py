@@ -8,7 +8,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 
 def unique(name: str) -> str:
@@ -19,11 +19,11 @@ def today() -> datetime:
     return datetime.now(ZoneInfo("Europe/Berlin"))
 
 
-def exercise_select(page: Page):
+def exercise_select(page: Page) -> Locator:
     return page.get_by_role("combobox", name="Übung", exact=True)
 
 
-def option(page: Page, name: str):
+def option(page: Page, name: str) -> Locator:
     return exercise_select(page).locator("option", has_text=name)
 
 
@@ -45,7 +45,7 @@ def log_workout(page: Page, weights: list[str], note: str = "") -> None:
     expect(workouts).to_have_count(count + 1)
 
 
-def test_training_1_logged_workout_is_in_the_history(app):
+def test_training_1_logged_workout_is_in_the_history(app: Page) -> None:
     add_exercise(app, unique("Latzug"))
     before = today()
     log_workout(app, ["40", "50", "60"])
@@ -58,7 +58,7 @@ def test_training_1_logged_workout_is_in_the_history(app):
     )
 
 
-def test_training_9_new_workout_starts_with_the_last_one(app):
+def test_training_9_new_workout_starts_with_the_last_one(app: Page) -> None:
     name = unique("Latzug")
     add_exercise(app, name)
     log_workout(app, ["10", "20", "30"])
@@ -76,7 +76,9 @@ def test_training_9_new_workout_starts_with_the_last_one(app):
     expect(app.get_by_label("Notiz (optional)")).to_have_value("")
 
 
-def test_training_12_existing_exercise_is_suggested_and_can_be_selected(app):
+def test_training_12_existing_exercise_is_suggested_and_can_be_selected(
+    app: Page,
+) -> None:
     name = unique("Latzug")
     add_exercise(app, name)
     add_exercise(app, unique("Rudern"))  # so that selecting changes something
@@ -91,7 +93,7 @@ def test_training_12_existing_exercise_is_suggested_and_can_be_selected(app):
     log_workout(app, ["40", "50", "60"])
 
 
-def test_training_14_deleting_an_exercise_asks_first(app):
+def test_training_14_deleting_an_exercise_asks_first(app: Page) -> None:
     other = unique("Rudern")
     add_exercise(app, other)
     log_workout(app, ["20", "20", "20"])
@@ -117,12 +119,15 @@ def test_training_14_deleting_an_exercise_asks_first(app):
     expect(app.get_by_role("article")).to_have_count(1)
 
 
-def test_pipeline_9_no_sideways_scroll_on_the_iphone(app, device):
+def test_pipeline_9_no_sideways_scroll_on_the_iphone(
+    app: Page, device: str | None
+) -> None:
     if not (device or "").startswith("iPhone"):
         pytest.skip("only in iPhone size")
     # The longest name, a long word and large numbers.
     add_exercise(app, uuid.uuid4().hex.ljust(80, "W"))
     log_workout(app, ["1000", "999.75", "62,5"], note="W" * 200)
 
+    assert app.viewport_size is not None
     width = app.viewport_size["width"]
     assert app.evaluate("document.documentElement.scrollWidth") <= width

@@ -1,17 +1,41 @@
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi.testclient import TestClient
+from httpx2 import Response
+
 TODAY = "2026-12-30"
 
+Set = dict[str, object]
 
-def sets(*pairs):
+
+class Clock:
+    def __init__(self) -> None:
+        # Wednesday noon UTC, so UTC and Berlin agree on the day.
+        self.now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def sets(*pairs: tuple[object, object]) -> list[Set]:
     return [{"weight": weight, "reps": reps} for weight, reps in pairs]
 
 
-def add_exercise(client, name="Latzug"):
+def add_exercise(client: TestClient, name: str = "Latzug") -> dict[str, Any]:
     response = client.post("/api/exercises", json={"name": name})
     assert response.status_code == 201, response.text
-    return response.json()
+    exercise: dict[str, Any] = response.json()
+    return exercise
 
 
-def log(client, exercise, date=TODAY, workout_sets=None, **extra):
+def log(
+    client: TestClient,
+    exercise: dict[str, Any],
+    date: object = TODAY,
+    workout_sets: list[Set] | None = None,
+    **extra: object,
+) -> Response:
     body = {
         "date": date,
         "sets": sets((40, 15)) if workout_sets is None else workout_sets,
@@ -20,17 +44,18 @@ def log(client, exercise, date=TODAY, workout_sets=None, **extra):
     return client.post(f"/api/exercises/{exercise['id']}/workouts", json=body)
 
 
-def history(client, exercise):
+def history(client: TestClient, exercise: dict[str, Any]) -> list[dict[str, Any]]:
     response = client.get(f"/api/exercises/{exercise['id']}/workouts")
     assert response.status_code == 200, response.text
-    return response.json()
+    workouts: list[dict[str, Any]] = response.json()
+    return workouts
 
 
-def names(client):
+def names(client: TestClient) -> list[str]:
     return [exercise["name"] for exercise in client.get("/api/exercises").json()]
 
 
-def assert_error(response, keyword, status=None):
+def assert_error(response: Response, keyword: str, status: int | None = None) -> None:
     """The request was refused with a German message that names the reason."""
     if status is None:
         assert 400 <= response.status_code < 500, response.text

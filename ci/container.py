@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from typing import Any
 
 PROJECT = "fitness-tracker-check"
 IMAGE = "fitness-tracker"
@@ -37,7 +38,7 @@ def compose(*args: str) -> str:
     return run("docker", "compose", "-p", PROJECT, *args)
 
 
-def request(path: str, body: dict | None = None) -> tuple[str, str]:
+def request(path: str, body: dict[str, Any] | None = None) -> tuple[str, str]:
     """Content type and text of the answer. Any error status raises."""
     data = None if body is None else json.dumps(body).encode()
     headers = {"Content-Type": "application/json"}

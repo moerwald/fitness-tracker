@@ -23,6 +23,14 @@ browser = [
 ]
 dev = [
     "httpx2>=2.18.4",
+    "mypy>=2.5.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
 ]
+
+[tool.mypy]
+strict = true
+files = ["fitness_tracker", "tests", "browser_tests", "ci"]
+# tests/ and browser_tests/ each have a conftest.py and no __init__.py.
+explicit_package_bases = true
+mypy_path = ["tests"]

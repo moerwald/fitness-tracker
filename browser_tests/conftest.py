@@ -7,10 +7,11 @@ ci/container.py, which has its own port and data.
 import subprocess
 
 import pytest
+from playwright.sync_api import Page
 
 
 @pytest.fixture(scope="session")
-def base_url(base_url):
+def base_url(base_url: str | None) -> str:
     """Only the address where Docker says that the test app is."""
     command = "docker compose -p fitness-tracker-check port app 8000"
     result = subprocess.run(command.split(), capture_output=True, text=True)
@@ -23,6 +24,6 @@ def base_url(base_url):
 
 
 @pytest.fixture
-def app(page):
+def app(page: Page) -> Page:
     page.goto("/")
     return page

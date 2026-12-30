@@ -13,13 +13,15 @@ that looked at nothing does not pass.
 import json
 import os
 import sys
+from typing import Any
 
 BLOCKING = ("UNKNOWN", "HIGH", "CRITICAL")
 
 
-def findings(report: dict) -> tuple[list[str], list[str]]:
+def findings(report: dict[str, Any]) -> tuple[list[str], list[str]]:
     """What fails the check, and what is only a warning."""
-    errors, warnings = [], []
+    errors: list[str] = []
+    warnings: list[str] = []
     system = report.get("Metadata", {}).get("OS", {})
     if system.get("EOSL"):
         errors.append(
