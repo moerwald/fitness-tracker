@@ -1,0 +1,3 @@
+# Passed to Trivy explicitly, so that no other configuration file is used.
+# The options are in .github/workflows/pipeline.yml.
+{}

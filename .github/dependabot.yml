@@ -1,21 +1,29 @@
 # Weekly pull requests for new versions (PIPELINE-12). Nothing merges them
-# automatically. The versions of Node, uv in the workflow and the scanners
-# (ci/get_scanner.sh) are updated by hand.
+# automatically, and a new version is only proposed after 7 days. The versions of Node, of uv and Python in the
+# workflow and of the scanners (ci/get_scanner.sh) are updated by hand.
 version: 2
 updates:
   - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7

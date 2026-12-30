@@ -4,6 +4,15 @@
 # from the checksums file of the release.
 set -eu
 
+# The scanners get their configuration from ci/. Files that they would read on
+# their own could switch a scan off, so none of them may exist.
+for file in .gitleaks.toml .gitleaksignore .trivyignore* trivy.yaml trivy-secret.yaml; do
+  if [ -e "$file" ]; then
+    echo "$file is not allowed: it can switch off a security scan" >&2
+    exit 1
+  fi
+done
+
 case "$1" in
   trivy)
     url=https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz

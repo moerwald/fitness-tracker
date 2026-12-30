@@ -3,8 +3,12 @@
 *
 !pyproject.toml
 !uv.lock
-!fitness_tracker
+!fitness_tracker/**/*.py
+!fitness_tracker/static/**
 **/__pycache__
 **/*.db
 **/*.db-*
 **/.env*
+**/*.env
+**/*.sqlite*
+**/*.key

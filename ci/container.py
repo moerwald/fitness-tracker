@@ -4,11 +4,13 @@
     python3 ci/container.py start   # leaves the app running for browser tests
     python3 ci/container.py stop    # removes it, with its test data
 
-It uses its own project name, so the data of your own container stays untouched.
+It uses its own project name and port 8765, so your own app and its data stay
+untouched.
 The image "fitness-tracker" must exist (docker build -t fitness-tracker .).
 """
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -18,12 +20,16 @@ import uuid
 
 PROJECT = "fitness-tracker-check"
 IMAGE = "fitness-tracker"
-URL = "http://127.0.0.1:8000"
+PORT = "8765"  # not 8000, where your own app runs
+URL = f"http://127.0.0.1:{PORT}"
 START_SECONDS = 30
 
 
 def run(*command: str) -> str:
-    result = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True)
+    env = {**os.environ, "FITNESS_TRACKER_PORT": PORT}
+    result = subprocess.run(
+        command, check=True, stdout=subprocess.PIPE, text=True, env=env
+    )
     return result.stdout.strip()
 
 
@@ -69,7 +75,7 @@ def start() -> None:
 
 
 def fail(message: str) -> None:
-    subprocess.run(["docker", "compose", "-p", PROJECT, "logs"], check=False)
+    print(compose("logs"))
     sys.exit(message)
 
 
@@ -86,7 +92,7 @@ def check_image() -> None:
     if found:
         fail(f"The image contains a database or secrets file:\n{found}")
     address = compose("port", "app", "8000")
-    if address != "127.0.0.1:8000":
+    if address != f"127.0.0.1:{PORT}":
         fail(f"The port is published on {address}, not only on this computer.")
     print("Not root, no database in the image, only this computer can open it.")
 

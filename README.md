@@ -16,13 +16,19 @@ There is no login yet. Keep `--host 127.0.0.1`, so that only your own computer c
 
 ## Start in Docker
 
-You need [Docker](https://docs.docker.com/get-docker/) with Compose. In the project folder:
+You need [Docker](https://docs.docker.com/get-docker/): Docker Desktop, or Docker Engine 28 or newer with Compose. Older versions can let other devices in your local network reach ports on `127.0.0.1`. In the project folder:
 
 ```sh
 docker compose up --build -d
 ```
 
 Then open <http://127.0.0.1:8000>. Only your own computer can reach it, because there is no login yet. Run the same command again after an update. `docker compose down` stops the app and keeps your data. **`docker compose down -v` deletes your data.**
+
+To update with the newest security fixes, get the new code and run:
+
+```sh
+docker compose build --pull --no-cache && docker compose up -d
+```
 
 ## Data
 
@@ -49,9 +55,17 @@ GitHub Actions runs these checks for every pull request and every change on `mai
 | `dependency-scan` | known problems in the Python libraries |
 | `image-scan` | known problems and secrets in the image |
 
-A known problem fails the check if it is "high" or "critical" and a fixed version exists. All others are warnings on the page of the run. The stored JavaScript libraries are not scanned.
+A known problem fails the check if a fixed version exists and it is "high" or "critical", or has no level yet. All others are warnings on the page of the run. `image-scan` also fails when the system in the image gets no security updates any more.
 
-Dependabot opens pull requests for new versions once a week. The versions of Node and uv in the workflow and of the scanners in `ci/get_scanner.sh` are updated by hand.
+Not scanned, a known and accepted limit: the stored JavaScript libraries, and Python itself. Merge Dependabot's pull requests for a new Python version soon.
+
+`secret-scan` also finds simple passwords written as quoted text, such as `password = "..."`. A finding stays as long as it is in the history.
+
+GitHub stops the weekly run after 60 days without activity in the repository. To turn it on again: **Actions** → **pipeline** → **Enable workflow**.
+
+Dependabot opens pull requests once a week, for versions that are at least 7 days old. Updated by hand: the versions of Node, uv and Python in `.github/workflows/pipeline.yml`, and of the scanners in `ci/get_scanner.sh`. When Dependabot moves the image in the `Dockerfile` to a new Python version, change `UV_PYTHON` in the workflow too.
+
+A pull request can change the checks themselves. Before you merge one from someone else, look at its changes in `.github/`, `ci/` (also the scanner configuration), `Dockerfile` and the lock files (`uv.lock`, `package-lock.json`).
 
 ### Run them on your computer
 
@@ -62,7 +76,7 @@ docker build -t fitness-tracker .
 python3 ci/container.py check
 ```
 
-Browser tests. Stop your own app first, because both use port 8000. The test app has its own data.
+Browser tests. They run only against the test app, which has its own port (8765) and data, so your own app can keep running.
 
 ```sh
 uv run --group browser playwright install webkit chromium    # once

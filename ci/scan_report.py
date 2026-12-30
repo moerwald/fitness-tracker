@@ -2,8 +2,10 @@
 
     python3 ci/scan_report.py report.json lang-pkgs [os-pkgs]
 
-Fails for a "high" or "critical" problem that has a fixed version, and for any
-password, key or token. Everything else is shown as a warning. The further
+Fails for a "high" or "critical" problem that has a fixed version, also for one
+without a level yet (Trivy: UNKNOWN), for any password, key or token, and for a
+system that gets no security updates any more. Everything else is shown as a
+warning. The further
 arguments are the kinds of packages that must have been scanned, so that a scan
 that looked at nothing does not pass.
 """
@@ -12,12 +14,18 @@ import json
 import os
 import sys
 
-BLOCKING = ("HIGH", "CRITICAL")
+BLOCKING = ("UNKNOWN", "HIGH", "CRITICAL")
 
 
 def findings(report: dict) -> tuple[list[str], list[str]]:
     """What fails the check, and what is only a warning."""
     errors, warnings = [], []
+    system = report.get("Metadata", {}).get("OS", {})
+    if system.get("EOSL"):
+        errors.append(
+            f"{system.get('Family')} {system.get('Name')} gets no security updates"
+            " any more: use a newer base image."
+        )
     for result in report.get("Results", []):
         for found in result.get("Vulnerabilities", []):
             fixed = found.get("FixedVersion")

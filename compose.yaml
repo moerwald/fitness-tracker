@@ -6,12 +6,18 @@ services:
     build: .
     image: fitness-tracker
     pull_policy: never # built here, never downloaded
-    # Only this computer: there is no login yet.
+    # Only this computer: there is no login yet. ci/container.py uses another
+    # port for its test app.
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${FITNESS_TRACKER_PORT:-8000}:8000"
     volumes:
       - data:/data
     restart: unless-stopped
+    # The app can write to its data and to /tmp only, and has no special rights.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
 volumes:
   data:

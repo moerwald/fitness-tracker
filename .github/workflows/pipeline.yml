@@ -19,6 +19,11 @@ concurrency:
   group: pipeline-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# bash with "pipefail": a failing command before a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
 env:
   # The same Python and uv as in the Dockerfile.
   UV_PYTHON: "3.14"
@@ -33,6 +38,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Before anything is downloaded.
+      - name: Libraries come only from PyPI and npm
+        run: |
+          test -s uv.lock && test -s package-lock.json
+          other=$({ grep -oE '[A-Za-z+]+://[^/"]+' uv.lock
+            grep -oP '"resolved": *"\K[^"]*' package-lock.json |
+              grep -oE '^[^:]+:(//[^/]*)?'; } |
+            grep -vxE 'https://(pypi\.org|files\.pythonhosted\.org|registry\.npmjs\.org)' || true)
+          if [ -n "$other" ]; then echo "$other"; exit 1; fi
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
@@ -148,6 +162,7 @@ jobs:
         with:
           name: screenshots
           path: test-results/
+          retention-days: 7
           overwrite: true
           if-no-files-found: ignore
 
@@ -160,12 +175,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # also finds what an earlier commit added
       - run: sh ci/get_scanner.sh gitleaks "$RUNNER_TEMP/scanner"
-      - name: Files
-        run: '"$RUNNER_TEMP/scanner/gitleaks" dir --redact --verbose --no-banner .'
-      - name: History
-        run: >
-          "$RUNNER_TEMP/scanner/gitleaks" git --redact --verbose --no-banner
-          --log-opts="--full-history HEAD" .
+      - name: Files and history
+        run: sh ci/scan_secrets.sh "$RUNNER_TEMP/scanner/gitleaks"
 
   dependency-scan:
     runs-on: ubuntu-24.04
@@ -177,7 +188,9 @@ jobs:
       - run: sh ci/get_scanner.sh trivy "$RUNNER_TEMP/scanner"
       - name: Scan the Python libraries
         run: >
-          "$RUNNER_TEMP/scanner/trivy" fs --scanners vuln --include-dev-deps --skip-version-check --disable-telemetry
+          "$RUNNER_TEMP/scanner/trivy" fs --config ci/trivy.yaml
+          --ignorefile ci/trivyignore --secret-config ci/trivy-secret.yaml
+          --scanners vuln --include-dev-deps --skip-version-check --disable-telemetry
           --list-all-pkgs --no-progress --format json --output "$RUNNER_TEMP/report.json" uv.lock
       - run: python3 ci/scan_report.py "$RUNNER_TEMP/report.json" lang-pkgs
 
@@ -196,7 +209,9 @@ jobs:
       - run: sh ci/get_scanner.sh trivy "$RUNNER_TEMP/scanner"
       - name: Scan the image
         run: >
-          "$RUNNER_TEMP/scanner/trivy" image --scanners vuln,secret --no-progress --skip-version-check --disable-telemetry
+          "$RUNNER_TEMP/scanner/trivy" image --config ci/trivy.yaml
+          --ignorefile ci/trivyignore --secret-config ci/trivy-secret.yaml
+          --scanners vuln,secret --no-progress --skip-version-check --disable-telemetry
           --list-all-pkgs --no-progress --format json --output "$RUNNER_TEMP/report.json"
           fitness-tracker
       - run: python3 ci/scan_report.py "$RUNNER_TEMP/report.json" os-pkgs lang-pkgs
