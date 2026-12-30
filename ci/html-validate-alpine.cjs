@@ -1,9 +1,7 @@
 // Lint rule for the JavaScript inside Alpine attributes: its syntax, and that
 // every name it uses exists. It does not check properties such as form.nope.
 
-const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
-const vm = require('node:vm');
 const { analyze } = require('eslint-scope');
 const espree = require('espree');
 const { definePlugin, Rule } = require('html-validate');
@@ -12,25 +10,32 @@ const MAGICS = ['$data', '$dispatch', '$el', '$id', '$nextTick', '$refs', '$root
 // Add a browser global here when the page needs one.
 const GLOBALS = ['Math', 'Number', 'String', 'Date', 'JSON', 'document', 'window', 'undefined'];
 
-// The names that the components in app.js offer to the page.
+// The listeners of app.js: it runs only once, however often the rule does.
+const listeners = [];
+
+// The names that the components of the page offer to it.
 function componentNames() {
   const components = {};
-  let init;
-  const context = vm.createContext({
-    document: {
-      addEventListener: (event, listener) => {
-        init = listener;
-      },
+  // What the modules need while they load and register their components.
+  const before = { document: globalThis.document, Alpine: globalThis.Alpine };
+  globalThis.document = {
+    addEventListener: (event, listener) => {
+      listeners.push(listener);
     },
-    Alpine: {
-      data: (name, factory) => {
-        components[name] = factory;
-      },
+  };
+  globalThis.Alpine = {
+    data: (name, factory) => {
+      components[name] = factory;
     },
-  });
+  };
   const file = join(__dirname, '..', 'fitness_tracker', 'static', 'app.js');
-  vm.runInContext(readFileSync(file, 'utf8'), context);
-  init();
+  try {
+    // Loads each ES module once per run of the linter.
+    require(file);
+    for (const listener of listeners) listener();
+  } finally {
+    Object.assign(globalThis, before);
+  }
   return Object.entries(components).flatMap(([name, factory]) => [
     name,
     ...Object.getOwnPropertyNames(factory()),
