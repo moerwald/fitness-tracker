@@ -25,6 +25,8 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 
 - **When** I log a set with 0 kg (for example pull-ups) or with a decimal weight such as 62.5 kg
 - **Then** the workout is saved with exactly this weight
+- **When** I type a weight with a comma or a point
+- **Then** both are the decimal sign: "62,5" and "62.5" are 62.5 kg, and "1.000" is 1 kg
 - **When** I log a set with a weight below 0 kg or above 1000 kg
 - **Then** nothing is saved and I see an error
 
@@ -78,6 +80,26 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **Then** it is saved, and the history shows no note
 - **When** the note has more than 2000 characters
 - **Then** nothing is saved and I see an error
+
+### TRAINING-17: Training past midnight (User)
+
+- **Given** I started to type a new workout before midnight
+- **When** I save it after midnight, also if I left the app in between
+- **Then** it has the date of the day when I started to type
+- **Given** the form was opened before midnight and I have not typed anything yet
+- **When** I start to type after midnight
+- **Then** the form has the new day's date
+- A date that I chose myself is never changed.
+
+### TRAINING-18: Unsaved input (User)
+
+- **Given** I typed something in the form and did not save it
+- **When** I select another exercise or open another workout to change it
+- **Then** the app asks first if the input should be dropped
+- **When** I say no
+- **Then** I stay in the form, and all my input is still there
+- **When** I changed nothing in the form
+- **Then** the app does not ask
 
 ## Exercises
 
