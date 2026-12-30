@@ -60,6 +60,23 @@ The first draft of the code was deleted on purpose. Every feature is built new f
 
 Offline use is not planned.
 
-## Current state
+## Commands
 
-There is no source code yet, so there are no commands and no architecture to describe. Add both here with the first implementation. The technology is decided in `docs/adr/0001-technology.adr.md`.
+```sh
+uv run uvicorn --factory fitness_tracker.app:create_app --host 127.0.0.1 --port 8000  # run (add --reload while developing)
+uv run pytest                                                                       # all tests
+uv run pytest -k test_training_4_future_date_is_rejected                            # one test
+uv run ruff check                                                                   # lint
+uv run ruff format                                                                  # format
+```
+
+Set `FITNESS_TRACKER_DB` to try things without touching the real data in `data/`.
+
+## Architecture
+
+- `create_app(db_path, clock)` in `fitness_tracker/app.py` holds all routes. Tests pass a temporary database and a fixed clock. "Today" comes only from that clock, converted to Europe/Berlin; the page never uses the clock or time zone of the phone, it takes the date from `GET /api/exercises/{id}/template`, which also pre-fills the form for a new workout.
+- All rules are checked in the server (`validation.py`). The page sends unreadable input as typed, so that the server rejects it with its German message.
+- Every error response is `{"message": <German text>}`, also for framework errors (handlers in `app.py`). The page shows `message` as it is. Raise `ApiError` for new errors.
+- Change the schema only by appending to `MIGRATIONS` in `db.py` (versioned by `PRAGMA user_version`), so that existing data is kept.
+- Exercise names are unique through the `name_key` column (casefolded, NFC), because SQLite ignores only ASCII case.
+- The page is `static/index.html` + `static/app.js`, without a build step. Show user text only with `x-text`, never as HTML. Browser dialogs and native date display would not be German, so the page has its own confirm dialog and draws the date itself over an invisible date input.

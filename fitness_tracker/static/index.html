@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Fitness-Tracker</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
+  <script defer src="/static/vendor/alpine-3.17.6.min.js"></script>
+</head>
+<body>
+<main x-data="tracker" x-cloak @visibilitychange.document="refreshToday()">
+  <h1>Fitness-Tracker</h1>
+
+  <section class="card">
+    <h2>Übung</h2>
+    <select aria-label="Übung" @change="select(Number($event.target.value))" :disabled="busy">
+      <option value="" disabled :selected="!selected"
+              x-text="exercises.length ? 'Übung wählen …' : 'Noch keine Übung'"></option>
+      <template x-for="exercise in exercises" :key="exercise.id">
+        <option :value="exercise.id" :selected="exercise.id === selectedId" x-text="exercise.name"></option>
+      </template>
+    </select>
+
+    <template x-if="selected && renaming === null">
+      <div class="row">
+        <button type="button" @click="startRename()">Umbenennen</button>
+        <button type="button" class="danger" @click="deleteExercise()" :disabled="busy">Übung löschen</button>
+      </div>
+    </template>
+    <template x-if="selected && renaming !== null">
+      <form class="stack" novalidate @submit.prevent="rename()">
+        <label>Neuer Name
+          <input x-model="renaming" autocomplete="off" x-init="$el.focus()">
+        </label>
+        <p class="error" role="alert" x-show="renameError" x-text="renameError"></p>
+        <div class="row">
+          <button class="primary" :disabled="busy">Name speichern</button>
+          <button type="button" @click="renaming = null">Abbrechen</button>
+        </div>
+      </form>
+    </template>
+
+    <form class="stack" novalidate @submit.prevent="addExercise()">
+      <label for="new-name">Neue Übung</label>
+      <div class="row nowrap">
+        <input id="new-name" x-model="newName" autocomplete="off" @input="addError = ''; suggestion = null">
+        <button :disabled="busy">Hinzufügen</button>
+      </div>
+      <p class="error" role="alert" x-show="addError" x-text="addError"></p>
+      <template x-if="suggestion">
+        <div class="row">
+          <button type="button" class="primary wrap" @click="acceptSuggestion()"
+                  x-text="`„${suggestion.name}“ auswählen`"></button>
+          <button type="button" @click="suggestion = null; addError = ''">Abbrechen</button>
+        </div>
+      </template>
+    </form>
+  </section>
+
+  <template x-if="form">
+    <section class="card" x-ref="formCard">
+      <h2 x-text="form.id ? 'Training ändern' : 'Neues Training'"></h2>
+      <form class="stack" novalidate @submit.prevent="save()">
+        <label for="date">Datum</label>
+        <div class="date">
+          <span aria-hidden="true" x-text="germanDate(form.date) || 'Datum wählen'"></span>
+          <input id="date" type="date" x-model="form.date" :max="today" @click="openPicker($el)">
+        </div>
+
+        <template x-for="(set, index) in form.sets" :key="set.key">
+          <fieldset class="set">
+            <legend x-text="`Satz ${index + 1}`"></legend>
+            <label>Gewicht (kg)
+              <input class="weight" x-model="set.weight" inputmode="decimal" autocomplete="off">
+            </label>
+            <label>Wdh.
+              <input class="reps" x-model="set.reps" inputmode="numeric" autocomplete="off">
+            </label>
+            <button type="button" class="remove" :aria-label="`Satz ${index + 1} entfernen`"
+                    @click="form.sets.splice(index, 1)">✕</button>
+          </fieldset>
+        </template>
+        <button type="button" @click="addSet()">+ Satz</button>
+
+        <label>Notiz (optional)
+          <textarea rows="3" x-model="form.note"></textarea>
+        </label>
+        <small :class="{ error: noteLength > 2000 }"
+               x-text="`${noteLength} / 2000 Zeichen` + (noteLength > 2000 ? ' – zu lang' : '')"></small>
+
+        <p class="error" role="alert" x-show="formError" x-text="formError"></p>
+        <div class="row">
+          <button class="primary grow" :disabled="busy"
+                  x-text="form.id ? 'Änderung speichern' : 'Training speichern'"></button>
+          <template x-if="form.id">
+            <button type="button" @click="cancelEdit()">Abbrechen</button>
+          </template>
+        </div>
+      </form>
+    </section>
+  </template>
+
+  <template x-if="selected">
+    <section>
+      <h2 class="wrap" x-text="`Verlauf: ${selected.name}`"></h2>
+      <p x-show="loaded && !workouts.length">Noch kein Training.</p>
+      <template x-for="workout in workouts" :key="workout.id">
+        <article class="card">
+          <h3 x-text="germanDate(workout.date)"></h3>
+          <ol>
+            <template x-for="(set, index) in workout.sets" :key="index">
+              <li x-text="`${germanNumber(set.weight)} kg × ${germanNumber(set.reps)} Wdh.`"></li>
+            </template>
+          </ol>
+          <template x-if="workout.note">
+            <p class="note" x-text="workout.note"></p>
+          </template>
+          <div class="row">
+            <button type="button" @click="edit(workout)">Ändern</button>
+            <button type="button" class="danger" @click="deleteWorkout(workout)" :disabled="busy">Löschen</button>
+          </div>
+        </article>
+      </template>
+    </section>
+  </template>
+
+  <div class="toast" role="status" x-show="message" x-text="message" :class="{ failed }" @click="message = ''"></div>
+
+  <dialog x-ref="confirm">
+    <form method="dialog">
+      <p class="wrap" x-text="question"></p>
+      <div class="row">
+        <button value="no" autofocus>Abbrechen</button>
+        <button value="yes" class="danger">Löschen</button>
+      </div>
+    </form>
+  </dialog>
+</main>
+<noscript>Diese Seite braucht JavaScript.</noscript>
+</body>
+</html>
