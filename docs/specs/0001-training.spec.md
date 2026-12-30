@@ -1,11 +1,11 @@
 # Specification 0001: Training
 
-- **Status:** Draft, not approved
+- **Status:** Approved
 - **Plan:** [0001-training.plan.md](../plans/0001-training.plan.md)
 
 A **workout** is one exercise done on one day, with one or more sets. A **set** is a weight in kg and a number of reps.
 
-Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude, still to be confirmed.
+Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude and approved by the user with this specification.
 
 ## Workouts
 
