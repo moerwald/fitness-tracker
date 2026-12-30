@@ -25,7 +25,7 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 
 - **When** I log a set with 0 kg (for example pull-ups) or with a decimal weight such as 62.5 kg
 - **Then** the workout is saved with exactly this weight
-- **When** I log a set with a weight below 0 kg
+- **When** I log a set with a weight below 0 kg or above 1000 kg
 - **Then** nothing is saved and I see an error
 
 ### TRAINING-4: Allowed dates (User)
@@ -37,9 +37,9 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **When** I log a workout with a date in the future, or change a workout to such a date
 - **Then** nothing is saved and I see an error
 
-### TRAINING-5: A workout must be complete (Proposal)
+### TRAINING-5: A workout must be complete and realistic (User)
 
-- **When** I log a workout without any set, or a set without weight or with less than 1 rep
+- **When** I log a workout without any set or with more than 50 sets, or a set without weight, with less than 1 rep or with more than 1000 reps
 - **Then** nothing is saved and I see an error
 
 ### TRAINING-6: Change a workout (Proposal)
@@ -54,7 +54,9 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **When** I delete it and confirm
 - **Then** it is gone for good, and all other workouts stay
 
-### TRAINING-8: Order of the history (Proposal)
+### TRAINING-8: History (User)
+
+- Each exercise has its own history. There is no history for all exercises together.
 
 - **Given** workouts on several days
 - **When** I open the history
@@ -93,7 +95,7 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **Then** no new exercise is created, and the app suggests the existing "Latzug"
 - **When** I accept the suggestion
 - **Then** "Latzug" is selected, and I can log a workout
-- Upper and lower case never matter, also for umlauts: "Überzug" and "überzug" are the same.
+- Upper and lower case never matter, also for umlauts: "Überzug" and "überzug" are the same. "ß" and "ss" are the same too: "Fußheben" and "Fussheben" are one exercise.
 
 ### TRAINING-13: Rename an exercise (User)
 
