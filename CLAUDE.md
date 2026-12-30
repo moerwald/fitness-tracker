@@ -69,6 +69,11 @@ uv run pytest                                                                   
 uv run pytest -k test_training_4_future_date_is_rejected                            # one test
 uv run ruff check                                                                   # lint
 uv run ruff format                                                                  # format
+npm ci && npm run lint                                                              # JavaScript, CSS and HTML lint
+docker compose up --build -d                                                        # run in Docker, with the data on a volume
+docker build -t fitness-tracker . && python3 ci/container.py check                  # check the container
+python3 ci/container.py start                                                       # test app for the browser tests (stop: ... stop)
+uv run --group browser pytest browser_tests --browser chromium                      # browser tests (iPhone: --browser webkit --device "iPhone 15")
 ```
 
 Set `FITNESS_TRACKER_DB` to try things without touching the real data in `data/`.
@@ -83,4 +88,5 @@ Set `FITNESS_TRACKER_DB` to try things without touching the real data in `data/`
 - Every error response is `{"message": <German text>}`, also for framework errors (handlers in `app.py`). The page shows `message` as it is. Raise `ApiError` for new errors.
 - Change the schema only by appending to `MIGRATIONS` in `db.py` (versioned by `PRAGMA user_version`), so that existing data is kept.
 - Exercise names are unique through the `name_key` column (casefolded, NFC), because SQLite ignores only ASCII case.
+- The pipeline is `.github/workflows/pipeline.yml`, its scripts are in `ci/`. Its job names are required checks on `main`: do not rename them without telling the user. Node is used only for linting.
 - The page is `static/index.html` + `static/app.js`, without a build step. Show user text only with `x-text`, never as HTML. Browser dialogs and native date display would not be German, so the page has its own confirm dialog and draws the date itself over an invisible date input.

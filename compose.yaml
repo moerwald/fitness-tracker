@@ -1,0 +1,17 @@
+# Run the app on your own computer: docker compose up --build -d
+name: fitness-tracker
+
+services:
+  app:
+    build: .
+    image: fitness-tracker
+    pull_policy: never # built here, never downloaded
+    # Only this computer: there is no login yet.
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+volumes:
+  data:

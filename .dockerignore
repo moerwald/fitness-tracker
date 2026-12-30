@@ -1,0 +1,10 @@
+# Only what the image needs, so that no database, password or other local file
+# can get into it.
+*
+!pyproject.toml
+!uv.lock
+!fitness_tracker
+**/__pycache__
+**/*.db
+**/*.db-*
+**/.env*

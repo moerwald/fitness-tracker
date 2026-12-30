@@ -226,3 +226,7 @@ __marimo__/
 data/
 *.db
 *.db-journal
+
+# Lint tools and browser test results
+node_modules/
+test-results/

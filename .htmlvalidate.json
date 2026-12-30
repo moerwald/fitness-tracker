@@ -1,0 +1,13 @@
+{
+  "root": true,
+  "extends": ["html-validate:recommended"],
+  "rules": {
+    "doctype-style": "off",
+    "no-implicit-input-type": "off",
+    "no-implicit-button-type": "off",
+    "text-content": "off",
+    "empty-heading": "off",
+    "wcag/h71": "off",
+    "dialog-name": "off"
+  }
+}

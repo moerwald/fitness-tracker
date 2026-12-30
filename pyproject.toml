@@ -18,6 +18,9 @@ testpaths = ["tests"]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [dependency-groups]
+browser = [
+    "pytest-playwright>=0.10.0",
+]
 dev = [
     "httpx2>=2.18.4",
     "pytest>=9.2.0",

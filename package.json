@@ -1,0 +1,15 @@
+{
+  "name": "fitness-tracker-lint",
+  "private": true,
+  "description": "Linters for the page. The app has no build step and needs no Node.",
+  "engines": {
+    "node": "^22.22.0 || >=24.8.0"
+  },
+  "scripts": {
+    "lint": "biome lint --error-on-warnings && html-validate \"fitness_tracker/static/*.html\""
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "html-validate": "11.30.0"
+  }
+}
