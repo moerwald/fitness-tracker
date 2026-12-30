@@ -226,3 +226,16 @@ __marimo__/
 data/
 *.db
 *.db-journal
+
+# Lint tools and browser test results
+node_modules/
+test-results/
+
+# Secrets and copies of databases
+.env*
+!.env.example
+*.env
+*.db-*
+*.db.*
+*.sqlite*
+*.key

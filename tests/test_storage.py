@@ -8,7 +8,7 @@ from fitness_tracker.app import create_app
 from fitness_tracker.db import MIGRATIONS
 
 
-def test_data_survives_a_restart(db_path, clock):
+def test_training_19_data_survives_a_restart(db_path, clock):
     first = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
     exercise = add_exercise(first)
     log(first, exercise, note="bleibt")
@@ -20,15 +20,18 @@ def test_data_survives_a_restart(db_path, clock):
         assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
 
 
-def test_database_of_a_newer_version_is_not_touched(db_path):
+def test_training_20_newer_database_is_not_touched(db_path):
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA user_version = 999")
+    before = db_path.read_bytes()
 
     with pytest.raises(RuntimeError):
         create_app(db_path)
 
+    assert db_path.read_bytes() == before
 
-def test_database_path_comes_from_the_environment(tmp_path, monkeypatch):
+
+def test_training_21_database_path_comes_from_the_environment(tmp_path, monkeypatch):
     path = tmp_path / "neu" / "env.db"
     monkeypatch.setenv("FITNESS_TRACKER_DB", str(path))
 

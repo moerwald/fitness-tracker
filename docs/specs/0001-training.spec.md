@@ -118,6 +118,7 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **Then** no new exercise is created, and the app suggests the existing "Latzug"
 - **When** I accept the suggestion
 - **Then** "Latzug" is selected, and I can log a workout
+- The database itself refuses a second exercise with the same name, also if two requests arrive at the same moment.
 - Upper and lower case never matter, also for umlauts: "Überzug" and "überzug" are the same. "ß" and "ss" are the same too: "Fußheben" and "Fussheben" are one exercise.
 
 ### TRAINING-13: Rename an exercise (User)
@@ -136,6 +137,25 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **Given** the exercise "Latzug" with workouts
 - **When** I delete it and confirm
 - **Then** the exercise and all its workouts are gone for good, and other exercises stay
+
+## Stored data
+
+### TRAINING-19: Data survives a restart (User)
+
+- **Given** a saved workout
+- **When** the app is stopped and started again
+- **Then** the workout is still there
+
+### TRAINING-20: A newer database is not touched (User)
+
+- **Given** a database that was written by a newer version of the app
+- **When** an older version of the app starts with it
+- **Then** the app stops with an error and changes nothing in the database
+
+### TRAINING-21: Place of the database (User)
+
+- **When** the environment variable `FITNESS_TRACKER_DB` is set
+- **Then** the app stores its data in this file, and creates the folder if it is missing
 
 ## General
 

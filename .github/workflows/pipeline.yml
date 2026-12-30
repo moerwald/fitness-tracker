@@ -1,0 +1,217 @@
+# Build pipeline, see docs/specs/0006-build-pipeline.spec.md.
+# The job names are the checks that the lock on `main` requires (README.md).
+name: pipeline
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly security checks of `main` (PIPELINE-10).
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+# A newer commit stops the older run of the same pull request. Every other run
+# has its own group and is never stopped.
+concurrency:
+  group: pipeline-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# bash with "pipefail": a failing command before a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The same Python and uv as in the Dockerfile.
+  UV_PYTHON: "3.14"
+  UV_VERSION: "0.14.0"
+
+jobs:
+  code:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Before anything is downloaded.
+      - name: Libraries come only from PyPI and npm
+        run: |
+          test -s uv.lock && test -s package-lock.json
+          other=$({ grep -oE '[A-Za-z+]+://[^/"]+' uv.lock
+            grep -oP '"resolved": *"\K[^"]*' package-lock.json |
+              grep -oE '^[^:]+:(//[^/]*)?'; } |
+            grep -vxE 'https://(pypi\.org|files\.pythonhosted\.org|registry\.npmjs\.org)' || true)
+          if [ -n "$other" ]; then echo "$other"; exit 1; fi
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+          cache: npm
+      - name: Lock file matches the project file
+        run: uv lock --check
+      - name: Python lint
+        run: uv run --locked ruff check
+      - name: Python format
+        run: uv run --locked ruff format --check
+      - name: Install the page linters
+        run: npm ci --ignore-scripts
+      - name: JavaScript, CSS and HTML lint
+        run: npm run lint
+
+  backend-tests:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      # pytest also fails when it finds no test (PIPELINE-4).
+      - run: uv run --locked pytest tests
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --pull --tag fitness-tracker .
+      - run: docker save fitness-tracker | gzip > image.tar.gz
+      # The image is only passed on to the later jobs, never published.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: image.tar.gz
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+  container:
+    if: github.event_name != 'schedule'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+      - run: docker load --input image.tar.gz
+      - name: Start, check and replace the container
+        run: python3 ci/container.py check
+
+  browser:
+    if: github.event_name != 'schedule'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+      - run: docker load --input image.tar.gz
+      - name: Install the browsers
+        run: |
+          uv sync --locked --group browser
+          uv run --locked --group browser playwright install --with-deps chromium webkit
+      - name: Start the app
+        id: start
+        run: python3 ci/container.py start
+      - name: iPhone size, WebKit
+        run: >
+          uv run --locked --group browser pytest browser_tests
+          --browser webkit --device "iPhone 15"
+          --screenshot only-on-failure --full-page-screenshot
+          --output test-results/iphone
+      - name: Desktop size, Chromium
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: >
+          uv run --locked --group browser pytest browser_tests
+          --browser chromium
+          --screenshot only-on-failure --full-page-screenshot
+          --output test-results/desktop
+      - name: Log of the app
+        if: failure()
+        run: docker compose -p fitness-tracker-check logs
+      - name: Screenshots of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: test-results/
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: ignore
+
+  secret-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # also finds what an earlier commit added
+      - run: sh ci/get_scanner.sh gitleaks "$RUNNER_TEMP/scanner"
+      - name: Files and history
+        run: sh ci/scan_secrets.sh "$RUNNER_TEMP/scanner/gitleaks"
+
+  dependency-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh ci/get_scanner.sh trivy "$RUNNER_TEMP/scanner"
+      - name: Scan the Python libraries
+        run: >
+          "$RUNNER_TEMP/scanner/trivy" fs --config ci/trivy.yaml
+          --ignorefile ci/trivyignore --secret-config ci/trivy-secret.yaml
+          --scanners vuln --include-dev-deps --skip-version-check --disable-telemetry
+          --list-all-pkgs --no-progress --format json --output "$RUNNER_TEMP/report.json" uv.lock
+      - run: python3 ci/scan_report.py "$RUNNER_TEMP/report.json" lang-pkgs
+
+  image-scan:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+      - run: docker load --input image.tar.gz
+      - run: sh ci/get_scanner.sh trivy "$RUNNER_TEMP/scanner"
+      - name: Scan the image
+        run: >
+          "$RUNNER_TEMP/scanner/trivy" image --config ci/trivy.yaml
+          --ignorefile ci/trivyignore --secret-config ci/trivy-secret.yaml
+          --scanners vuln,secret --no-progress --skip-version-check --disable-telemetry
+          --list-all-pkgs --no-progress --format json --output "$RUNNER_TEMP/report.json"
+          fitness-tracker
+      - run: python3 ci/scan_report.py "$RUNNER_TEMP/report.json" os-pkgs lang-pkgs

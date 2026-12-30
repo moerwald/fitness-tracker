@@ -93,13 +93,18 @@ They check:
 
 - **When** a Python library or the Docker image has a known security problem of level "high" or "critical", and a fixed version exists
 - **Then** the check fails
+- **When** a known security problem has no level yet, and a fixed version exists
+- **Then** the check fails too, because new problems often have no level at first
 - **When** the level is lower, or no fixed version exists
 - **Then** it is shown as a warning, and the check passes
 - **When** a password, key or token is found in the code
 - **Then** the check fails (Proposal)
 - The security checks also run once a week on `main`, because new problems become known without a code change. (Proposal)
 
-Limit: stored JavaScript libraries are not covered. They are checked and updated by hand (ADR 0001).
+Limits, known and accepted (User):
+
+- Stored JavaScript libraries are not covered. They are checked and updated by hand (ADR 0001).
+- Python itself is not covered, because the image contains it in a form that the scan does not recognize. Dependabot suggests new Python versions (PIPELINE-12), and these pull requests should be merged soon.
 
 ### PIPELINE-11: Lock on `main` (Proposal)
 
@@ -127,3 +132,4 @@ Limit: stored JavaScript libraries are not covered. They are checked and updated
 
 - **When** the pipeline is finished
 - **Then** the image is not published anywhere. This changes only with a new specification after the login (0005).
+- The pipeline may store the image for one day to pass it from one check to the next.

@@ -1,0 +1,19 @@
+title = "fitness-tracker"
+
+[extend]
+useDefault = true
+
+# The default rules find keys and tokens by their form, not simple passwords.
+[[rules]]
+id = "quoted-password"
+description = "Password, secret or token written as a quoted text"
+# A name that ends in password, passwd, pwd, secret or token, also with "key"
+# or a number (also in quotes,
+# with a type, or before == and :=), then a quoted text of 4 or more characters.
+regex = '''(?i)(?:password|passwd|passwort|kennwort|pwd|secret|token)(?:_?key)?[0-9_]{0,3}["']?\]?\s*(?::\s*[a-z]+\s*)?(?::=|=>|={1,3}|:|!=)\s*(?:[rbu]{0,2})(?:"([^"\r\n]{4,})"|'([^'\r\n]{4,})')'''
+keywords = ["password", "passwd", "passwort", "kennwort", "pwd", "secret", "token"]
+
+# Only a placeholder, such as "${NAME}" or "<your password>".
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = ['^\$\{[A-Za-z0-9_.]+\}$', '^\$[A-Z_]+$', '^<[^<>]*>$']

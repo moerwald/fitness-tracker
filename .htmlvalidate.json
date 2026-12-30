@@ -1,0 +1,15 @@
+{
+  "root": true,
+  "plugins": ["<rootDir>/ci/html-validate-alpine.cjs"],
+  "extends": ["html-validate:recommended"],
+  "rules": {
+    "alpine/expressions": "error",
+    "doctype-style": "off",
+    "no-implicit-input-type": "off",
+    "no-implicit-button-type": "off",
+    "text-content": "off",
+    "empty-heading": "off",
+    "wcag/h71": "off",
+    "dialog-name": "off"
+  }
+}
