@@ -1,11 +1,11 @@
 # Specification 0002: Progress chart
 
-- **Status:** Draft, not approved
+- **Status:** Approved
 - **Plan:** [0002-progress.plan.md](../plans/0002-progress.plan.md)
 
 Workout and set mean the same as in specification 0001. "Today" is the day in Europe/Berlin (TRAINING-16).
 
-Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude, still to be confirmed.
+Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude and approved by the user with this specification.
 
 ## Tabs
 

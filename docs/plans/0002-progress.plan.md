@@ -1,6 +1,6 @@
 # Plan 0002: Progress chart
 
-- **Status:** Draft
+- **Status:** Approved
 - **Specification:** [0002-progress.spec.md](../specs/0002-progress.spec.md)
 
 ## Goal
