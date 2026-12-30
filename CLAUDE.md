@@ -31,6 +31,14 @@ FastAPI + SQLite backend, plain HTML + Alpine.js + Chart.js frontend. Keep it li
 - To see the status of all documents: `grep -rn "Status:" docs`
 - Write an ADR for every architectural decision (context, decision, consequences). Do not rewrite an accepted ADR: add a new one that supersedes it.
 
+## Code patterns
+
+Rules for all new code. The reasons are in `docs/adr/0005-code-structure.adr.md`. Code from before plan 0008 does not follow them yet.
+
+- Python: one router file per feature, Pydantic models in strict mode for input and output, FastAPI dependencies for the database connection and the clock, plain SQL without an ORM, mypy in strict mode.
+- JavaScript: one ES module per topic, types as JSDoc comments, no build step.
+- Python checks every rule. Checks in the page are only for convenience.
+
 ## Workflow for every new feature
 
 The user wants these steps for each new feature, in this order. The main session plans and coordinates; it does not write the feature code itself.
