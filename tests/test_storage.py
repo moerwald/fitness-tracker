@@ -1,0 +1,44 @@
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+from helpers import add_exercise, history, log
+
+from fitness_tracker.app import create_app
+from fitness_tracker.db import MIGRATIONS
+
+
+def test_data_survives_a_restart(db_path, clock):
+    first = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
+    exercise = add_exercise(first)
+    log(first, exercise, note="bleibt")
+
+    second = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
+
+    assert history(second, exercise)[0]["note"] == "bleibt"
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
+
+
+def test_database_of_a_newer_version_is_not_touched(db_path):
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA user_version = 999")
+
+    with pytest.raises(RuntimeError):
+        create_app(db_path)
+
+
+def test_database_path_comes_from_the_environment(tmp_path, monkeypatch):
+    path = tmp_path / "neu" / "env.db"
+    monkeypatch.setenv("FITNESS_TRACKER_DB", str(path))
+
+    add_exercise(TestClient(create_app(), base_url="http://127.0.0.1"))
+
+    assert path.exists()
+
+
+def test_training_12_database_itself_rejects_a_duplicate(client, db_path):
+    add_exercise(client, "Überzug")
+
+    with sqlite3.connect(db_path) as conn, pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO exercise (name, name_key) VALUES ('x', 'überzug')")
