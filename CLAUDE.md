@@ -52,9 +52,10 @@ Both reviewers only report; they do not change code. If a test fails, change the
 3. Body weight with its own chart
 4. CSV export that opens correctly in German Excel
 5. Login with one password
-6. Hosting: Docker, HTTPS, daily database backup, home screen icon
+6. Build pipeline: GitHub Actions, Docker image, tests and security checks
+7. Hosting: HTTPS, daily database backup, home screen icon
 
-Steps 1 to 5 are specified in this order: 0001 training (with notes), 0002 progress, 0003 body weight, 0004 export, 0005 login. The German text belongs to each of them.
+Steps 1 to 5 are specified in this order: 0001 training (with notes), 0002 progress, 0003 body weight, 0004 export, 0005 login. The build pipeline is 0006 and is built right after 0001. Hosting is 0007. The German text belongs to each of them.
 
 The first draft of the code was deleted on purpose. Every feature is built new from its approved specification.
 
