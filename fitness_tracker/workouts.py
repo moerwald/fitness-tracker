@@ -136,7 +136,7 @@ def _history(conn: sqlite3.Connection, exercise_id: int) -> list[Workout]:
         ORDER BY day DESC, workout.id DESC, position
         """,
         (exercise_id,),
-    )
+    ).fetchall()  # see exercises.list_exercises
     workouts: dict[int, Workout] = {}
     for row in rows:
         workout = workouts.get(row["id"])

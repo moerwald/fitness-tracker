@@ -65,7 +65,7 @@ GitHub stops the weekly run after 60 days without activity in the repository. To
 
 Dependabot opens pull requests once a week, for versions that are at least 7 days old. Updated by hand: the versions of Node, uv and Python in `.github/workflows/pipeline.yml`, and of the scanners in `ci/get_scanner.sh`. When Dependabot moves the image in the `Dockerfile` to a new Python version, change `UV_PYTHON` in the workflow too.
 
-A pull request can change the checks themselves. Before you merge one from someone else, look at its changes in `.github/`, `ci/` (also the scanner configuration), `Dockerfile` and the lock files (`uv.lock`, `package-lock.json`).
+A pull request can change the checks themselves. Before you merge one from someone else, look at its changes in `.github/`, `ci/` (also the scanner configuration), `Dockerfile` and the lock files (`uv.lock`, `package-lock.json`). Read the whole pull request before you run its checks on your own computer: they execute its code, and `npm run lint` executes the modules of the page too.
 
 ### Run them on your computer
 

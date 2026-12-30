@@ -60,7 +60,10 @@ router = APIRouter(default_response_class=JSONResponse)
 @router.get("/api/exercises")
 def list_exercises(database: Database) -> list[Exercise]:
     with database() as conn:
-        rows = conn.execute("SELECT id, name FROM exercise ORDER BY name_key")
+        query = "SELECT id, name FROM exercise ORDER BY name_key"
+        # All rows before the first model: a row that a model refuses would
+        # otherwise leave the query open, and its lock would block every save.
+        rows = conn.execute(query).fetchall()
         return [Exercise.model_validate(dict(row)) for row in rows]
 
 

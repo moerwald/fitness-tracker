@@ -6,6 +6,14 @@ import { setServerTime } from './dates.js';
 /** @typedef {{ weight: number | null, reps: number }} StoredSet */
 /** @typedef {{ date: string, note: string, sets: StoredSet[] }} Template */
 /** @typedef {Template & { id: number }} Workout */
+/**
+ * A workout as it is sent: unreadable input goes as typed, see numbers.js.
+ *
+ * @typedef {object} WorkoutInput
+ * @property {string} date
+ * @property {string} note
+ * @property {{ weight: number | string | null, reps: number | string | null }[]} sets
+ */
 
 /**
  * What api() throws. An answer of the server has a status.
@@ -23,7 +31,7 @@ import { setServerTime } from './dates.js';
  * @param {object} [body]
  * @returns {Promise<any>} The answer as JSON, null if it has none.
  */
-export async function api(method, url, body) {
+async function api(method, url, body) {
   let response;
   try {
     response = await fetch(url, {
@@ -47,3 +55,61 @@ export async function api(method, url, body) {
   if (!response.ok) throw { ...data, status: response.status };
   return data;
 }
+
+// One function for each request, so that the type check knows what is sent and
+// what comes back.
+
+/** @returns {Promise<Exercise[]>} */
+export const listExercises = () => api('GET', '/api/exercises');
+
+/**
+ * @param {string} name
+ * @returns {Promise<Exercise>}
+ */
+export const addExercise = (name) => api('POST', '/api/exercises', { name });
+
+/**
+ * @param {number} id
+ * @param {string} name
+ * @returns {Promise<Exercise>}
+ */
+export const renameExercise = (id, name) => api('PUT', `/api/exercises/${id}`, { name });
+
+/**
+ * @param {number} id
+ * @returns {Promise<null>}
+ */
+export const deleteExercise = (id) => api('DELETE', `/api/exercises/${id}`);
+
+/**
+ * @param {number} exerciseId
+ * @returns {Promise<Template>}
+ */
+export const getTemplate = (exerciseId) => api('GET', `/api/exercises/${exerciseId}/template`);
+
+/**
+ * @param {number} exerciseId
+ * @returns {Promise<Workout[]>}
+ */
+export const listWorkouts = (exerciseId) => api('GET', `/api/exercises/${exerciseId}/workouts`);
+
+/**
+ * @param {number} exerciseId
+ * @param {WorkoutInput & { form_id: string | null }} workout
+ * @returns {Promise<{ id: number }>}
+ */
+export const addWorkout = (exerciseId, workout) =>
+  api('POST', `/api/exercises/${exerciseId}/workouts`, workout);
+
+/**
+ * @param {number} id
+ * @param {WorkoutInput} workout
+ * @returns {Promise<{ id: number }>}
+ */
+export const changeWorkout = (id, workout) => api('PUT', `/api/workouts/${id}`, workout);
+
+/**
+ * @param {number} id
+ * @returns {Promise<null>}
+ */
+export const deleteWorkout = (id) => api('DELETE', `/api/workouts/${id}`);

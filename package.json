@@ -6,7 +6,7 @@
     "node": "^22.22.0 || >=24.8.0"
   },
   "scripts": {
-    "lint": "node ci/biome.mjs && html-validate \"fitness_tracker/static/*.html\"",
+    "lint": "node ci/biome.mjs && node ci/modulepreload.mjs && html-validate \"fitness_tracker/static/*.html\"",
     "typecheck": "tsc -p ."
   },
   "devDependencies": {

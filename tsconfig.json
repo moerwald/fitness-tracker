@@ -10,5 +10,6 @@
     "lib": ["es2022", "dom", "dom.iterable"],
     "types": []
   },
-  "include": ["fitness_tracker/static/*.js", "types/*.d.ts"]
+  "include": ["fitness_tracker/static/**/*.js", "types/*.d.ts"],
+  "exclude": ["fitness_tracker/static/vendor"]
 }

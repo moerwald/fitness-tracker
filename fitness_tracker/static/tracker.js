@@ -1,12 +1,11 @@
 // The component behind the whole page.
 
-import { api } from './api.js';
+import * as api from './api.js';
 import { berlinDay, germanDate } from './dates.js';
 import { content, MAX_SETS, newSet, toForm, toWorkout } from './form.js';
 import { germanNumber } from './numbers.js';
 
 /** @typedef {import('./api.js').Exercise} Exercise */
-/** @typedef {import('./api.js').Template} Template */
 /** @typedef {import('./api.js').Workout} Workout */
 /** @typedef {import('./api.js').ApiError} ApiError */
 /** @typedef {import('./form.js').Form} Form */
@@ -117,7 +116,7 @@ export function createTracker() {
     async reload({ newForm = false } = {}) {
       const turn = ++this.turn;
       try {
-        const exercises = await api('GET', '/api/exercises');
+        const exercises = await api.listExercises();
         if (turn !== this.turn) return;
         this.exercises = exercises.sort(byName);
         this.exercisesLoaded = true;
@@ -125,12 +124,12 @@ export function createTracker() {
           this.clear(null);
           this.notify('Diese Übung gibt es nicht mehr.', true);
         }
-        const url = `/api/exercises/${this.selectedId}`;
-        if (this.selectedId !== null) {
-          const [template, workouts] = await /** @type {Promise<[Template, Workout[]]>} */ (Promise.all([
-            api('GET', `${url}/template`),
-            api('GET', `${url}/workouts`),
-          ]));
+        const { selectedId } = this;
+        if (selectedId !== null) {
+          const [template, workouts] = await Promise.all([
+            api.getTemplate(selectedId),
+            api.listWorkouts(selectedId),
+          ]);
           if (turn !== this.turn) return;
           this.workouts = workouts;
           this.loaded = true;
@@ -236,7 +235,7 @@ export function createTracker() {
       this.addError = '';
       this.suggestion = null;
       this.run(async () => {
-        const exercise = await api('POST', '/api/exercises', { name: this.newName });
+        const exercise = await api.addExercise(this.newName);
         this.newName = '';
         this.exercises = [...this.exercises, exercise].sort(byName);
         if (await this.mayDrop()) await this.show(exercise.id);
@@ -269,7 +268,10 @@ export function createTracker() {
     rename() {
       this.renameError = '';
       this.run(async () => {
-        const renamed = await api('PUT', `/api/exercises/${this.selectedId}`, { name: this.renaming });
+        const renamed = await api.renameExercise(
+          /** @type {number} */ (this.selectedId),
+          /** @type {string} */ (this.renaming),
+        );
         this.exercises = this.exercises
           .map((exercise) => (exercise.id === renamed.id ? renamed : exercise))
           .sort(byName);
@@ -284,7 +286,7 @@ export function createTracker() {
       const question = `Die Übung „${name}“ und alle ihre Trainings endgültig löschen?`;
       if (!await this.ask(question, 'Löschen', 'Abbrechen')) return;
       this.run(async () => {
-        await api('DELETE', `/api/exercises/${id}`);
+        await api.deleteExercise(id);
         this.exercises = this.exercises.filter((exercise) => exercise.id !== id);
         this.notify('Übung gelöscht.');
         await this.show(null);
@@ -311,8 +313,8 @@ export function createTracker() {
         const { id, formId } = form;
         this.followDay(); // an untouched form is saved with the current day
         const workout = toWorkout(form);
-        if (id) await api('PUT', `/api/workouts/${id}`, workout);
-        else await api('POST', `/api/exercises/${this.selectedId}/workouts`, { ...workout, form_id: formId });
+        if (id) await api.changeWorkout(id, workout);
+        else await api.addWorkout(/** @type {number} */ (this.selectedId), { ...workout, form_id: formId });
         this.notify(id ? 'Änderung gespeichert.' : 'Training gespeichert.');
         await this.reload({ newForm: true });
       }, (error) => {
@@ -347,7 +349,7 @@ export function createTracker() {
       const question = `Das Training vom ${this.germanDate(workout.date)} endgültig löschen?`;
       if (!await this.ask(question, 'Löschen', 'Abbrechen')) return;
       this.run(async () => {
-        await api('DELETE', `/api/workouts/${workout.id}`);
+        await api.deleteWorkout(workout.id);
         this.workouts = this.workouts.filter(({ id }) => id !== workout.id);
         this.notify('Training gelöscht.');
         // An untouched new form follows the newest workout.

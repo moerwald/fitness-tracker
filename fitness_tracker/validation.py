@@ -19,7 +19,8 @@ from pydantic import (
 
 
 class Model(BaseModel):
-    model_config = ConfigDict(strict=True)
+    # Errors are logged, and must not carry what is stored.
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
 
 
 class InputModel(Model):
@@ -54,8 +55,10 @@ def _check_day(value: object, info: ValidationInfo) -> str:
         day = date.fromisoformat(value)
     except ValueError:
         raise invalid from None
-    assert info.context is not None
-    if day > info.context["today"]:
+    today = (info.context or {}).get("today")
+    if today is None:  # not a ValueError: that would be taken for the user's mistake
+        raise RuntimeError("A model with a Day needs `today` in its context.")
+    if day > today:
         raise ValueError("Das Datum darf nicht in der Zukunft liegen.")
     return value
 

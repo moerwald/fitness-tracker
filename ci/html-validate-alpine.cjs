@@ -1,5 +1,7 @@
 // Lint rule for the JavaScript inside Alpine attributes: its syntax, and that
 // every name it uses exists. It does not check properties such as form.nope.
+// To learn the names it runs the modules of the page in Node, with the rights of
+// whoever runs the linter: read changes of others before you run it.
 
 const { join } = require('node:path');
 const { analyze } = require('eslint-scope');

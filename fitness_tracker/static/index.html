@@ -7,6 +7,13 @@
   <title>Fitness-Tracker</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/style.css">
+  <!-- All that app.js imports, so that the browser asks for them at once.
+       `npm run lint` checks that none is missing. -->
+  <link rel="modulepreload" href="/static/tracker.js">
+  <link rel="modulepreload" href="/static/api.js">
+  <link rel="modulepreload" href="/static/dates.js">
+  <link rel="modulepreload" href="/static/form.js">
+  <link rel="modulepreload" href="/static/numbers.js">
   <script type="module" src="/static/app.js"></script>
   <script defer src="/static/vendor/alpine-3.17.6.min.js"></script>
 </head>

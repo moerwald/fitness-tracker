@@ -95,8 +95,9 @@ Server, in `fitness_tracker/`:
 - `app.py`: `create_app(db_path, clock)` puts the app together: security headers, error handlers, page and static files. Tests pass a temporary database and a fixed clock.
 - One router file per feature, with its Pydantic models and SQL: `exercises.py`, `workouts.py`. `db.py` has the schema and the transaction.
 - `dependencies.py`: routes get the database (`with database() as conn:` is one transaction), the clock (`Now`, `Today`) and path ids from FastAPI. "Today" comes only from that clock, converted to Europe/Berlin.
-- `validation.py`: the base of all models and the checks that features share. A request body arrives as a `dict` and is read with `read(Model, body)` from `errors.py`, after the route has looked for the 404. A check is a `BeforeValidator` that raises `ValueError` with the German message, so that Pydantic's own English messages never appear. The order of the fields is the order of the checks.
+- `validation.py`: the base of all models and the checks that features share. A request body arrives as a `dict` and is read with `read(Model, body)` from `errors.py`, after the route has looked for the 404. The exception is `rename_exercise`, which checks the name first. A check is a `BeforeValidator` that raises `ValueError` with the German message, so that Pydantic's own English messages never appear. The order of the fields is the order of the checks.
 - Every error response is `{"message": <German text>}`, also for framework errors (handlers in `app.py`). The page shows `message` as it is. Raise `ApiError` for new errors.
+- Fetch all rows (`fetchall()`) before you build models from them. A model that refuses a row would otherwise leave the query open, and its lock blocks every later save.
 - Routers use `default_response_class=JSONResponse`: FastAPI's default writes some numbers differently.
 - The app answers only for `ALLOWED_HOSTS` in `app.py` (tests use `base_url="http://127.0.0.1"`), and sends a Content-Security-Policy without inline styles or scripts. The page and its files are sent with `Cache-Control: no-cache`, so that old and new modules never meet.
 - `GET /api/exercises/{id}/template` pre-fills the form for a new workout and sends the server time (`X-Server-Time`), so that the page can follow midnight without trusting the clock or time zone of the phone (`berlinDay` in `dates.js`).
@@ -107,7 +108,8 @@ Server, in `fitness_tracker/`:
 
 Page, in `fitness_tracker/static/`, without a build step:
 
-- `index.html`, and ES modules by topic: `app.js` (entry, registers the component), `tracker.js` (the component), `form.js` (the workout form), `api.js` (server access), `dates.js`, `numbers.js`.
+- `index.html`, and ES modules by topic: `app.js` (entry, registers the component), `tracker.js` (the component), `form.js` (the workout form), `api.js` (server access: one typed function for each request), `dates.js`, `numbers.js`.
+- `index.html` preloads every module that `app.js` imports, directly or indirectly, so that they load at once. `npm run lint` checks the list (`ci/modulepreload.mjs`).
 - Types are JSDoc comments, checked by TypeScript (`tsconfig.json`). `types/page.d.ts` describes what is used of Alpine.js.
 - In the page, user actions go through `run()`, which disables the controls meanwhile. `reload()` fetches data again and never throws, so a failed reload is not mistaken for a failed save.
 - Show user text only with `x-text`, never as HTML. Browser dialogs and native date display would not be German, so the page has its own confirm dialog and draws the date itself over an invisible date input.

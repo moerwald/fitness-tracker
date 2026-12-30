@@ -27,12 +27,16 @@ def read[T: InputModel](
     """The checked request body, or an ApiError for the first thing that is wrong.
 
     First means the order of the fields in the model. `{number}` in a message is
-    the number of the list item that is wrong, counted from 1.
+    the number of the list item that is wrong, counted from 1. What Pydantic
+    refuses on its own has no German message: the request is just invalid.
     """
     try:
         return model.model_validate(body, context=context)
     except ValidationError as error:
         first = error.errors(include_url=False, include_input=False)[0]
+        # Only our checks raise ValueError, and only theirs is a German message.
+        if first["type"] != "value_error":
+            raise ApiError(INVALID_REQUEST) from None
         message = str(first["ctx"]["error"])
         for part in first["loc"]:
             if isinstance(part, int):
