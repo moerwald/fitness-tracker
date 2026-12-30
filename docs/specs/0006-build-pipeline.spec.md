@@ -1,11 +1,11 @@
 # Specification 0006: Build pipeline
 
-- **Status:** Draft, not approved
+- **Status:** Approved
 - **Plan:** [0006-build-pipeline.plan.md](../plans/0006-build-pipeline.plan.md)
 
 A **check** is one part of the pipeline that GitHub shows as passed or failed. The pipeline **passes** when all checks pass.
 
-Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude, still to be confirmed.
+Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude and approved by the user with this specification.
 
 ## Start and result
 

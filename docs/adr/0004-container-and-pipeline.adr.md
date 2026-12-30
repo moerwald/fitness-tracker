@@ -1,6 +1,6 @@
 # ADR 0004: One container, built and tested by GitHub Actions
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-30
 
 ## Context
