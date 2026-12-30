@@ -72,13 +72,18 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 
 ### PIPELINE-9: Browser tests (User)
 
-The tests run against the started container, in desktop size and in phone size. They check:
+The tests run against the started container:
+
+- in iPhone size with WebKit, the browser engine of Safari, because the app is used on an iPhone (User)
+- in desktop size with Chromium, the browser engine of Chrome (Proposal)
+
+They check:
 
 - Add an exercise, log a workout and see it in the history (TRAINING-1)
 - The form for the next workout starts with the last one (TRAINING-9)
 - Adding an existing exercise suggests it, and it can be selected (TRAINING-12)
 - Deleting an exercise asks first and then deletes it (TRAINING-14)
-- In phone size, the page does not scroll sideways (Proposal)
+- In iPhone size, the page does not scroll sideways (Proposal)
 
 **When** one of them fails, **then** the check fails, and a screenshot of the page can be downloaded from the run. (Proposal)
 
@@ -122,7 +127,3 @@ Limit: stored JavaScript libraries are not covered. They are checked and updated
 
 - **When** the pipeline is finished
 - **Then** the image is not published anywhere. This changes only with a new specification after the login (0005).
-
-## Open questions
-
-1. Which phone is used at the gym? Proposal: test with Chromium (Chrome, Android). For an iPhone, also test with WebKit (Safari).
