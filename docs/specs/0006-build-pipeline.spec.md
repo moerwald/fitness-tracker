@@ -132,3 +132,4 @@ Limits, known and accepted (User):
 
 - **When** the pipeline is finished
 - **Then** the image is not published anywhere. This changes only with a new specification after the login (0005).
+- The pipeline may store the image for one day to pass it from one check to the next.
