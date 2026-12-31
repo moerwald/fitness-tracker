@@ -159,7 +159,8 @@ export function createProgress() {
 
     again() {
       const { storing, missing } = this.tracker;
-      this.load(this.subject, { storing });
+      // The history stays if only the drawing has failed.
+      this.load(this.subject, { storing, refresh: this.points !== null });
       // The other tab may have lost the same connection.
       if (missing) this.tracker.retry();
     },
@@ -178,10 +179,10 @@ export function createProgress() {
       this.loading = !refresh && id !== null;
       if (id === null || storing) return;
       try {
-        const [answer] = await Promise.all([
-          id === 'weight' ? api.listBodyWeights() : api.getProgress(id),
-          loadLibrary(),
-        ]);
+        // The form and history of the body weight do not wait for the library.
+        const [answer] = await Promise.all(
+          id === 'weight' ? [api.listBodyWeights()] : [api.getProgress(id), loadLibrary()],
+        );
         if (mine !== turn) return;
         this.loading = false;
         this.error = '';
@@ -191,15 +192,19 @@ export function createProgress() {
         const progress = Array.isArray(answer) ? null : answer;
         const points = Array.isArray(answer) ? [...answer].reverse() : answer.points;
         // Redraw only for news: it removes the date and value that are shown.
-        if (JSON.stringify(points) === JSON.stringify(this.points)) return;
+        const same = JSON.stringify(points) === JSON.stringify(this.points);
+        if (same && (plot || id !== 'weight')) return;
         if (progress && typeof id === 'number') {
           if (id !== shownId || !progress.without_weight) {
             this.override = progress.without_weight ? 'max_reps' : null;
           }
           shownId = points.length ? id : null;
         }
-        this.points = points;
-        this.pointsOf = id;
+        if (!same) {
+          this.points = points;
+          this.pointsOf = id;
+        }
+        if (id === 'weight' && points.length && !await this.loadDrawing(() => mine === turn)) return;
         this.draw();
       } catch (thrown) {
         const error = /** @type {ApiError} */ (thrown);
@@ -217,6 +222,26 @@ export function createProgress() {
       }
     },
 
+    /**
+     * Loads the library for a list that is already shown.
+     *
+     * @param {() => boolean} current No newer load has started.
+     * @returns {Promise<boolean>} It can be drawn now.
+     */
+    async loadDrawing(current) {
+      this.loading = !window.Chart;
+      let failure = '';
+      try {
+        await loadLibrary();
+      } catch (thrown) {
+        failure = `Laden fehlgeschlagen. ${/** @type {ApiError} */ (thrown).message}`;
+      }
+      if (!current()) return false;
+      this.loading = false;
+      this.error = failure;
+      return !failure;
+    },
+
     discard() {
       this.points = null;
       this.pointsOf = null;
@@ -230,7 +255,7 @@ export function createProgress() {
       this.picked = '';
       this.summary = '';
       const { value, inRange } = this;
-      if (!inRange.length) return;
+      if (!inRange.length || !window.Chart) return;
 
       const { label, unit } = [...VALUES, WEIGHT].find((v) => v.key === value) ?? WEIGHT;
       // Unlike in the form, "1.800" cannot be taken for input here.

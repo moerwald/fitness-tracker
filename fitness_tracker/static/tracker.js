@@ -16,8 +16,13 @@ import { germanNumber } from './numbers.js';
  */
 const byName = (a, b) => a.name.localeCompare(b.name, 'de');
 
+// A double tap must not answer a question that nobody has read yet.
+const READING_TIME = 400; // milliseconds
+
 // Getters need their type written down: TypeScript cannot work it out from `this`.
 export function createTracker() {
+  let settle = () => {}; // answers the question that is open
+
   return {
     // Only for the type check: it adds nothing, Alpine provides these itself.
     .../** @type {AlpineMagics} */ ({}),
@@ -41,7 +46,8 @@ export function createTracker() {
     formError: '',
     message: '',
     failed: false,
-    dialog: { question: '', yes: '', no: '' },
+    dialog: { question: '', yes: '', no: '', fresh: false }, // fresh: just opened
+    freshTimer: 0,
     busy: false, // a user action is running
     timer: 0, // hides the message
     turn: 0, // of reload(), so that only the latest one counts
@@ -234,16 +240,33 @@ export function createTracker() {
      */
     ask(question, yes, no) {
       const dialog = this.$refs.confirm;
-      this.dialog = { question, yes, no };
+      // The event 'close' comes with the next frame. A late one of the question
+      // before must not answer this one.
+      settle();
+      this.dialog = { question, yes, no, fresh: true };
       dialog.returnValue = '';
       dialog.showModal();
+      clearTimeout(this.freshTimer);
+      this.freshTimer = setTimeout(() => { this.dialog.fresh = false; }, READING_TIME);
       return new Promise((resolve) => {
-        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true });
+        const closed = () => { if (!dialog.open) settle(); };
+        settle = () => {
+          settle = () => {};
+          dialog.removeEventListener('close', closed);
+          resolve(dialog.returnValue === 'yes');
+        };
+        dialog.addEventListener('close', closed);
       });
     },
 
+    /** @param {MouseEvent} event On a button of the dialog. */
+    tapAnswer(event) {
+      // The keyboard clicks with detail 0.
+      if (this.dialog.fresh && event.detail) event.preventDefault();
+    },
+
     async mayDrop() {
-      return !this.dirty || this.ask('Nicht gespeicherte Eingaben verwerfen?', 'Verwerfen', 'Nein');
+      return !this.dirty || this.ask('Nicht gespeicherte Eingaben im Training verwerfen?', 'Verwerfen', 'Nein');
     },
 
     /**

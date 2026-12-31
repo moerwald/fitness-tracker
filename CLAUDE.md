@@ -115,6 +115,7 @@ Page, in `fitness_tracker/static/`, without a build step:
 - Types are JSDoc comments, checked by TypeScript (`tsconfig.json`). `types/page.d.ts` describes what is used of Alpine.js.
 - In the page, user actions go through `run()`, which disables the controls meanwhile. `reload()` fetches data again and never throws, so a failed reload is not mistaken for a failed save.
 - Alpine merges nested components: a name in an inner component silently replaces the same name of the tracker. A `form` or `dirty` in the progress component would switch off the protection of unsaved input. A form in the tab "Fortschritt" needs its own component with its own names, as in `weight.js`. `$refs` of an inner component are not visible to the outer one.
+- Ask with `ask()` of the tracker. Just after it opens, the dialog ignores taps (`aria-disabled`, so browser tests wait).
 - Show user text only with `x-text`, never as HTML. Browser dialogs and native date display would not be German, so the page has its own confirm dialog and draws the date itself over an invisible date input.
 
 Pipeline: `.github/workflows/pipeline.yml`, its scripts are in `ci/`. Its job names are required checks on `main`: do not rename them without telling the user. Node is used only for linting and type checks.

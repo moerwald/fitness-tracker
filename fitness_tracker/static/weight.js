@@ -29,6 +29,7 @@ import { toNumber } from './numbers.js';
  * @property {boolean} weightShown
  * @property {string} today
  * @property {boolean} outdated
+ * @property {BodyWeight[]} weightHistory
  * @property {() => void} followDay
  * @property {() => Promise<boolean>} mayDrop
  * @property {(id: number) => Promise<void>} show
@@ -80,14 +81,30 @@ export function createWeight() {
 
     /**
      * Called by the page. The form appears once the server has told the day,
-     * and an untouched one follows midnight.
+     * and an untouched one follows midnight and the news of the list.
      *
      * @param {string} today
      * @param {unknown} loaded What the points belong to.
+     * @param {boolean} shown "Körpergewicht" is chosen.
      */
-    tend(today, loaded) {
-      if (!this.draft && loaded === 'weight') this.newDraft();
+    tend(today, loaded, shown) {
+      const { draft } = this;
+      if (!shown) {
+        // After leaving, no untouched value is still being changed (WEIGHT-5).
+        if (draft?.id && !this.draftDirty) this.draft = null;
+      } else if (loaded === 'weight') {
+        if (!draft) this.newDraft();
+        else if (draft.id && !this.draftDirty) this.refill(draft);
+      }
       if (this.draft) followDate(this.draft, today);
+    },
+
+    /** @param {Draft} draft Of a stored value, without input. */
+    refill(draft) {
+      const { weightHistory, germanNumber } = this.around;
+      const entry = weightHistory.find(({ id }) => id === draft.id);
+      if (!entry) this.newDraft();
+      else if (entry.date !== draft.filledDate || germanNumber(entry.weight) !== draft.filled) this.newDraft(entry);
     },
 
     /** @param {Event} event The input. The first one fixes the date. */
@@ -102,7 +119,7 @@ export function createWeight() {
     },
 
     async mayDropDraft() {
-      return !this.draftDirty || this.around.ask('Nicht gespeicherte Eingaben verwerfen?', 'Verwerfen', 'Nein');
+      return !this.draftDirty || this.around.ask('Nicht gespeicherte Eingabe zum Körpergewicht verwerfen?', 'Verwerfen', 'Nein');
     },
 
     /**
@@ -142,8 +159,9 @@ export function createWeight() {
           try {
             await around.store(async () => {
               const entry = { date, weight, replaces };
-              await (id ? api.changeBodyWeight(id, entry) : api.addBodyWeight(entry));
+              // Also without an answer the server may have saved it.
               around.outdated = true;
+              await (id ? api.changeBodyWeight(id, entry) : api.addBodyWeight(entry));
             });
             break;
           } catch (thrown) {
@@ -162,8 +180,6 @@ export function createWeight() {
         if (around.tab !== 'progress' || !around.weightShown) {
           around.notify(`Körpergewicht: ${error.message}`, true);
         }
-        // No answer: it may be stored, so a repeat must send the same date.
-        if (!error.status && this.draft) this.draft.frozen = true;
       });
     },
 
@@ -182,11 +198,15 @@ export function createWeight() {
       const question = `Das Körpergewicht vom ${germanDate(entry.date)} endgültig löschen?`;
       if (!await around.ask(question, 'Löschen', 'Abbrechen')) return;
       around.run(async () => {
+        const close = () => { if (this.draft?.id === entry.id) this.newDraft(); };
         await around.store(async () => {
-          await api.deleteBodyWeight(entry.id);
           around.outdated = true;
+          await api.deleteBodyWeight(entry.id).catch((error) => {
+            if (error.status === 404) close(); // deleted elsewhere
+            throw error;
+          });
         });
-        if (this.draft?.id === entry.id) this.newDraft();
+        close();
         around.notify('Wert gelöscht.');
       });
     },

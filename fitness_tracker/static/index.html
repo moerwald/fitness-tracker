@@ -34,7 +34,7 @@
             @click="showTab('progress')">Fortschritt</button>
   </div>
 
-  <div class="card" role="alert" x-show="loadError && !(tab === 'progress' && (selected || weightShown))">
+  <div class="card" role="alert" x-show="loadError && !(tab === 'progress' && selected && !weightShown)">
     <p class="error wrap" x-text="loadError"></p>
     <div class="row">
       <button type="button" @click="retry()" :disabled="busy">Erneut laden</button>
@@ -165,9 +165,10 @@
   <div id="panel-progress" role="tabpanel" aria-labelledby="tab-progress"
        x-data="progress" x-show="tab === 'progress'" x-effect="follow(tab, subject, storing)"
        @visibilitychange.document="onVisibility()">
-  <div x-data="bodyweight" x-effect="tend(today, pointsOf)">
+  <div x-data="bodyweight" x-effect="tend(today, pointsOf, weightShown)">
   <section class="card">
-    <select aria-label="Übung" x-effect="showSelection($el, weightShown)" @change="selectSubject($el)"
+    <select aria-label="Übung" :aria-label="weightShown ? 'Übung oder Körpergewicht' : 'Übung'"
+            x-effect="showSelection($el, weightShown)" @change="selectSubject($el)"
             :disabled="busy">
       <option value="weight">Körpergewicht</option>
       <optgroup label="Übungen">
@@ -241,8 +242,8 @@
             <span x-text="`${germanNumber(entry.weight)} kg`"></span>
           </div>
           <div class="row">
-            <button type="button" @click="editEntry(entry)" :disabled="busy || !draft">Ändern</button>
-            <button type="button" class="danger" @click="deleteEntry(entry)" :disabled="busy">Löschen</button>
+            <button type="button" @click="editEntry(entry)" :disabled="busy || outdated || !draft">Ändern</button>
+            <button type="button" class="danger" @click="deleteEntry(entry)" :disabled="busy || outdated">Löschen</button>
           </div>
         </article>
       </template>
@@ -257,8 +258,10 @@
     <form method="dialog">
       <p class="wrap" x-text="dialog.question"></p>
       <div class="row">
-        <button value="no" autofocus x-text="dialog.no"></button>
-        <button value="yes" class="danger" x-text="dialog.yes"></button>
+        <button value="no" autofocus x-text="dialog.no" :aria-disabled="dialog.fresh"
+                @click="tapAnswer($event)"></button>
+        <button value="yes" class="danger" x-text="dialog.yes" :aria-disabled="dialog.fresh"
+                @click="tapAnswer($event)"></button>
       </div>
     </form>
   </dialog>
