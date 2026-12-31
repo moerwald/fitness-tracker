@@ -22,6 +22,8 @@ export function createTracker() {
     // Only for the type check: it adds nothing, Alpine provides these itself.
     .../** @type {AlpineMagics} */ ({}),
     maxSets: MAX_SETS,
+    tab: /** @type {'training' | 'progress'} */ ('training'),
+    storing: false, // a workout is being saved or deleted
     exercises: /** @type {Exercise[]} */ ([]),
     exercisesLoaded: false,
     selectedId: /** @type {number | null} */ (null),
@@ -148,6 +150,31 @@ export function createTracker() {
         this.workouts = [];
         this.loaded = false;
         this.loadError = `Laden fehlgeschlagen. ${/** @type {ApiError} */ (error).message}`;
+      }
+    },
+
+    /** @param {'training' | 'progress'} tab */
+    showTab(tab) {
+      this.tab = tab;
+    },
+
+    // With the arrow keys, as usual for tabs.
+    otherTab() {
+      this.showTab(this.tab === 'training' ? 'progress' : 'training');
+      this.$nextTick(() => document.getElementById(`tab-${this.tab}`)?.focus());
+    },
+
+    /**
+     * Marks the time in which the stored workouts change.
+     *
+     * @param {() => Promise<unknown>} change
+     */
+    async store(change) {
+      this.storing = true;
+      try {
+        await change();
+      } finally {
+        this.storing = false;
       }
     },
 
@@ -286,7 +313,10 @@ export function createTracker() {
       const question = `Die Übung „${name}“ und alle ihre Trainings endgültig löschen?`;
       if (!await this.ask(question, 'Löschen', 'Abbrechen')) return;
       this.run(async () => {
-        await api.deleteExercise(id);
+        await this.store(async () => {
+          await api.deleteExercise(id);
+          this.clear(null); // before the chart asks for it again
+        });
         this.exercises = this.exercises.filter((exercise) => exercise.id !== id);
         this.notify('Übung gelöscht.');
         await this.show(null);
@@ -313,12 +343,16 @@ export function createTracker() {
         const { id, formId } = form;
         this.followDay(); // an untouched form is saved with the current day
         const workout = toWorkout(form);
-        if (id) await api.changeWorkout(id, workout);
-        else await api.addWorkout(/** @type {number} */ (this.selectedId), { ...workout, form_id: formId });
+        const exerciseId = /** @type {number} */ (this.selectedId);
+        await this.store(() => (id
+          ? api.changeWorkout(id, workout)
+          : api.addWorkout(exerciseId, { ...workout, form_id: formId })));
         this.notify(id ? 'Änderung gespeichert.' : 'Training gespeichert.');
         await this.reload({ newForm: true });
       }, (error) => {
         this.formError = error.message;
+        // The form with the error is not on the screen.
+        if (this.tab !== 'training') this.notify(error.message, true);
         // No answer: it may be stored, so a repeat must send the same date.
         const form = /** @type {Form} */ (this.form);
         if (!error.status) form.frozen = true;
@@ -349,7 +383,7 @@ export function createTracker() {
       const question = `Das Training vom ${this.germanDate(workout.date)} endgültig löschen?`;
       if (!await this.ask(question, 'Löschen', 'Abbrechen')) return;
       this.run(async () => {
-        await api.deleteWorkout(workout.id);
+        await this.store(() => api.deleteWorkout(workout.id));
         this.workouts = this.workouts.filter(({ id }) => id !== workout.id);
         this.notify('Training gelöscht.');
         // An untouched new form follows the newest workout.

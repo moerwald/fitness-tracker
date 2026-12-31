@@ -7,6 +7,18 @@ import { setServerTime } from './dates.js';
 /** @typedef {{ date: string, note: string, sets: StoredSet[] }} Template */
 /** @typedef {Template & { id: number }} Workout */
 /**
+ * The values of one day, and the time ranges that it belongs to.
+ *
+ * @typedef {object} ProgressPoint
+ * @property {string} date
+ * @property {number} top_weight
+ * @property {number} volume
+ * @property {number} max_reps
+ * @property {boolean} in_3_months
+ * @property {boolean} in_1_year
+ */
+/** @typedef {{ without_weight: boolean, points: ProgressPoint[] }} Progress */
+/**
  * A workout as it is sent: unreadable input goes as typed, see numbers.js.
  *
  * @typedef {object} WorkoutInput
@@ -21,6 +33,7 @@ import { setServerTime } from './dates.js';
  * @typedef {object} ApiError
  * @property {string} message
  * @property {number} [status]
+ * @property {boolean} [offline] The request got no answer.
  * @property {Exercise} [existing] The exercise that already has the name.
  * @property {number} [id] The workout that the form has already created.
  */
@@ -41,7 +54,7 @@ async function api(method, url, body) {
       signal: AbortSignal.timeout?.(20000),
     });
   } catch {
-    throw { message: 'Keine Verbindung zum Server.' };
+    throw { message: 'Keine Verbindung zum Server.', offline: true };
   }
   const serverTime = response.headers.get('X-Server-Time');
   if (serverTime) setServerTime(Number(serverTime));
@@ -113,3 +126,9 @@ export const changeWorkout = (id, workout) => api('PUT', `/api/workouts/${id}`, 
  * @returns {Promise<null>}
  */
 export const deleteWorkout = (id) => api('DELETE', `/api/workouts/${id}`);
+
+/**
+ * @param {number} exerciseId
+ * @returns {Promise<Progress>}
+ */
+export const getProgress = (exerciseId) => api('GET', `/api/exercises/${exerciseId}/progress`);

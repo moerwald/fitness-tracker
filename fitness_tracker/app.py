@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 
-from fitness_tracker import db, exercises, workouts
+from fitness_tracker import db, exercises, progress, workouts
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error
 
 STATIC = Path(__file__).parent / "static"
@@ -96,6 +96,7 @@ def create_app(
 
     app.include_router(exercises.router)
     app.include_router(workouts.router)
+    app.include_router(progress.router)
 
     @app.get("/")
     def page() -> FileResponse:
