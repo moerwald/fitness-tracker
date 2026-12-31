@@ -1,0 +1,378 @@
+"""Specification 0003: the rules that only exist in the page.
+
+The values are tested in tests/test_body_weight.py. There is one body weight per
+day for all tests, so each test starts without any.
+"""
+
+import re
+from datetime import timedelta
+
+import pytest
+from playwright.sync_api import Locator, Page, Route, expect
+from test_progress import (
+    button,
+    chart,
+    create,
+    exercise_select,
+    german,
+    hold,
+    reading,
+    tab,
+    tap,
+    today,
+)
+
+URL = "/api/body-weights"
+
+
+@pytest.fixture(autouse=True)
+def no_values(app: Page) -> None:
+    for entry in app.request.get(URL).json():
+        assert app.request.delete(f"{URL}/{entry['id']}").ok
+
+
+def store(page: Page, weight: float, days_ago: int = 0) -> None:
+    day = (today() - timedelta(days=days_ago)).isoformat()
+    assert page.request.post(URL, data={"date": day, "weight": weight}).ok
+
+
+def stored(page: Page) -> list[float]:
+    return [entry["weight"] for entry in page.request.get(URL).json()]
+
+
+def open_weight(page: Page) -> None:
+    tab(page, "Fortschritt")
+    exercise_select(page).select_option("weight")
+
+
+def weight_input(page: Page) -> Locator:
+    return page.get_by_label("Körpergewicht (kg)")
+
+
+def date_input(page: Page) -> Locator:
+    return page.locator("#panel-progress").get_by_label("Datum")
+
+
+def enter(page: Page, weight: str) -> None:
+    weight_input(page).fill(weight)
+    button(page, "Speichern").click()
+
+
+def history(page: Page) -> Locator:
+    return page.locator("#panel-progress").get_by_role("article")
+
+
+def dialog(page: Page) -> Locator:
+    return page.get_by_role("dialog")
+
+
+def answer(page: Page, name: str) -> None:
+    dialog(page).get_by_role("button", name=name, exact=True).click()
+
+
+def values_text(*weights: str) -> re.Pattern[str]:
+    return re.compile(".*".join(f"{weight} kg" for weight in weights))
+
+
+def test_weight_1_first_in_the_selection_also_without_an_exercise(app: Page) -> None:
+    app.route("**/api/exercises", lambda route: route.fulfill(json=[]))
+    app.reload()
+    tab(app, "Fortschritt")
+    options = exercise_select(app).locator("option")
+    expect(options).to_have_text(["Körpergewicht", "Noch keine Übung"])
+    # Apart from the exercises, which are in a group of their own.
+    expect(exercise_select(app).locator("optgroup option")).to_have_count(1)
+
+    exercise_select(app).select_option("weight")
+
+    expect(app.get_by_text("Noch kein Körpergewicht.")).to_be_visible()  # WEIGHT-8
+    expect(chart(app)).to_be_hidden()
+    expect(button(app, "Höchstgewicht")).to_be_hidden()
+    enter(app, "82,4")
+    expect(history(app)).to_have_count(1)
+    parts = [weight_input(app), chart(app), history(app)]
+    tops = []
+    for part in parts:
+        box = part.bounding_box()
+        assert box is not None
+        tops.append(box["y"])
+    assert tops == sorted(tops)
+
+
+def test_weight_2_the_training_tab_stays_as_it_is(app: Page) -> None:
+    other = create(app, (1, 20))
+    name = create(app, (1, 40))
+    exercise_select(app).select_option(label=name)
+    app.get_by_label("Gewicht (kg)").first.fill("45")
+
+    open_weight(app)
+    expect(dialog(app)).to_be_hidden()
+    tab(app, "Training")
+    expect(exercise_select(app).locator("option:checked")).to_have_text(name)
+    expect(exercise_select(app).locator("option[value=weight]")).to_have_count(0)
+    expect(app.get_by_label("Gewicht (kg)").first).to_have_value("45")
+    tab(app, "Fortschritt")
+    expect(exercise_select(app)).to_have_value("weight")
+
+    # The same exercise again: the workout form is not left, so nothing is asked.
+    exercise_select(app).select_option(label=name)
+    expect(chart(app)).to_have_accessible_name(re.compile(f"{name}.*40 kg"))
+    expect(dialog(app)).to_be_hidden()
+    tab(app, "Training")
+    expect(app.get_by_label("Gewicht (kg)").first).to_have_value("45")
+
+    exercise_select(app).select_option("weight")
+    tab(app, "Training")
+    exercise_select(app).select_option(label=other)
+    answer(app, "Verwerfen")
+    tab(app, "Fortschritt")
+    expect(chart(app)).to_have_accessible_name(re.compile(other))
+    expect(weight_input(app)).to_be_hidden()
+
+
+def test_weight_3_and_5_enter_today_with_comma_or_point(app: Page) -> None:
+    open_weight(app)
+    expect(date_input(app)).to_have_value(today().isoformat())
+    expect(weight_input(app)).to_have_value("")
+
+    enter(app, "82,45")
+
+    expect(history(app)).to_contain_text([re.compile(f"{german(today())}\\s+82,45 kg")])
+    expect(weight_input(app)).to_have_value("")
+    expect(chart(app)).to_have_accessible_name(values_text("82,45"))  # WEIGHT-11
+
+    date_input(app).fill((today() - timedelta(days=1)).isoformat())
+    enter(app, "80.5")
+    expect(history(app)).to_have_count(2)
+    expect(history(app).nth(1)).to_contain_text("80,5 kg")
+
+
+def test_weight_4_question_before_a_value_is_replaced(app: Page) -> None:
+    store(app, 82.4)
+    open_weight(app)
+
+    enter(app, "81,9")
+    expect(dialog(app)).to_contain_text(values_text("82,4", "81,9"))
+    answer(app, "Nein")
+    expect(weight_input(app)).to_have_value("81,9")
+    expect(history(app)).to_contain_text(["82,4 kg"])
+    assert stored(app) == [82.4]
+
+    button(app, "Speichern").click()
+    answer(app, "Ersetzen")
+    expect(history(app)).to_contain_text(["81,9 kg"])
+    expect(history(app)).to_have_count(1)
+    expect(chart(app)).to_have_accessible_name(values_text("81,9"))
+
+    with app.expect_response("**/body-weights") as same:
+        enter(app, "81,9")
+    assert same.value.ok
+    expect(dialog(app)).to_be_hidden()
+
+
+def test_weight_4_another_value_meanwhile_is_asked_about_again(app: Page) -> None:
+    store(app, 82.4)
+    open_weight(app)
+    enter(app, "81,9")
+    expect(dialog(app)).to_contain_text(values_text("82,4", "81,9"))
+    body = {"date": today().isoformat(), "weight": 83, "replaces": 82.4}
+    assert app.request.post(URL, data=body).ok  # from another device
+
+    answer(app, "Ersetzen")
+
+    expect(dialog(app)).to_contain_text(values_text("83", "81,9"))
+    assert stored(app) == [83]
+    answer(app, "Ersetzen")
+    expect(history(app)).to_contain_text(["81,9 kg"])
+
+
+def test_weight_4_lost_answer_and_double_tap_store_once(app: Page) -> None:
+    open_weight(app)
+    weight_input(app).fill("82,4")
+
+    def lose_the_answer(route: Route) -> None:
+        route.fetch()  # the server saves it
+        route.abort()
+
+    app.route("**/body-weights", lose_the_answer, times=1)
+    button(app, "Speichern").click()
+    expect(app.locator("#weight-form").get_by_role("alert")).to_contain_text(
+        "Keine Verbindung"
+    )
+    expect(weight_input(app)).to_have_value("82,4")
+
+    button(app, "Speichern").dblclick()
+
+    expect(weight_input(app)).to_have_value("")
+    expect(dialog(app)).to_be_hidden()
+    assert stored(app) == [82.4]
+
+
+def test_weight_9_change_a_value_and_ask_for_a_taken_date(app: Page) -> None:
+    store(app, 82.4)
+    store(app, 80, 1)
+    open_weight(app)
+
+    history(app).nth(1).get_by_role("button", name="Ändern").click()
+    expect(weight_input(app)).to_have_value("80")
+    weight_input(app).fill("79,5")
+    button(app, "Änderung speichern").click()
+    expect(history(app).nth(1)).to_contain_text("79,5 kg")
+
+    history(app).nth(1).get_by_role("button", name="Ändern").click()
+    date_input(app).fill(today().isoformat())
+    button(app, "Änderung speichern").click()
+    expect(dialog(app)).to_contain_text(values_text("82,4", "79,5"))
+    answer(app, "Nein")
+    assert stored(app) == [82.4, 79.5]
+    button(app, "Änderung speichern").click()
+    answer(app, "Ersetzen")
+
+    expect(history(app)).to_have_count(1)
+    expect(history(app)).to_contain_text([re.compile(f"{german(today())}\\s+79,5 kg")])
+
+
+def test_weight_10_delete_asks_first(app: Page) -> None:
+    store(app, 82.4)
+    store(app, 80, 1)
+    open_weight(app)
+    delete = history(app).first.get_by_role("button", name="Löschen")
+
+    delete.click()
+    answer(app, "Abbrechen")
+    expect(history(app)).to_have_count(2)
+    delete.click()
+    answer(app, "Löschen")
+
+    expect(history(app)).to_contain_text(["80 kg"])
+    expect(history(app)).to_have_count(1)
+    expect(chart(app)).to_have_accessible_name(re.compile("Ein Tag.*80 kg"))
+
+
+def test_weight_11_ranges_and_reading_a_point(app: Page) -> None:
+    store(app, 90, 500)
+    store(app, 82.4)
+    open_weight(app)
+    expect(chart(app)).to_have_accessible_name(re.compile("2 Tage.*90 kg.*82,4 kg"))
+
+    tap(app, 0.9)
+    expect(reading(app)).to_have_text(f"{german(today())}: 82,4 kg")
+    button(app, "3 Monate").click()
+    expect(chart(app)).to_have_accessible_name(re.compile("Ein Tag.*82,4 kg"))
+
+    history(app).first.get_by_role("button", name="Löschen").click()
+    answer(app, "Löschen")
+    expect(app.get_by_text("Kein Körpergewicht in diesem Zeitraum.")).to_be_visible()
+
+
+def test_weight_11_history_after_a_save_with_a_lost_reload(app: Page) -> None:
+    store(app, 80, 1)
+    open_weight(app)
+    expect(history(app)).to_have_count(1)
+
+    def lose_the_list(route: Route) -> None:
+        if route.request.method == "GET":
+            route.abort()
+        else:
+            route.continue_()
+
+    app.route("**/body-weights", lose_the_list)
+    enter(app, "82,4")
+
+    # Not the old history without a word.
+    expect(app.locator("#panel-progress")).to_contain_text("Laden fehlgeschlagen.")
+    app.unroute("**/body-weights")
+    button(app, "Erneut laden").click()
+    expect(history(app)).to_have_count(2)
+
+
+def test_weight_12_unsaved_input_is_protected(app: Page) -> None:
+    name = create(app, (1, 40))
+    store(app, 80, 1)
+    open_weight(app)
+    weight_input(app).fill("82")
+
+    tab(app, "Training")  # never asks
+    exercise_select(app).select_option(label=name)  # hides nothing of this form
+    expect(dialog(app)).to_be_hidden()
+    tab(app, "Fortschritt")
+    exercise_select(app).select_option("weight")
+    expect(weight_input(app)).to_have_value("82")
+
+    history(app).first.get_by_role("button", name="Ändern").click()
+    answer(app, "Nein")
+    expect(weight_input(app)).to_have_value("82")
+    exercise_select(app).select_option(label=name)
+    answer(app, "Nein")
+    expect(exercise_select(app)).to_have_value("weight")
+    expect(weight_input(app)).to_have_value("82")
+
+    exercise_select(app).select_option(label=name)
+    answer(app, "Verwerfen")
+    expect(chart(app)).to_have_accessible_name(re.compile(name))
+    exercise_select(app).select_option("weight")
+    expect(weight_input(app)).to_have_value("")
+    exercise_select(app).select_option(label=name)  # nothing typed: no question
+    expect(chart(app)).to_have_accessible_name(re.compile(name))
+    expect(dialog(app)).to_be_hidden()
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_weight_12_input_started_before_midnight(app: Page, typed: bool) -> None:
+    later = [0]  # milliseconds that the server's clock is ahead
+
+    def set_server_time(route: Route) -> None:
+        response = route.fetch()
+        time = int(response.headers["x-server-time"]) + later[0]
+        headers = {**response.headers, "x-server-time": str(time)}
+        route.fulfill(response=response, headers=headers)
+
+    app.route("**/body-weights", set_server_time)
+    open_weight(app)
+    expect(date_input(app)).to_have_value(today().isoformat())
+    if typed:
+        weight_input(app).fill("82")
+
+    later[0] = 24 * 60 * 60 * 1000
+    # The phone wakes up on the next day and learns the time.
+    with app.expect_response("**/body-weights") as woken:
+        app.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    woken.value.finished()
+    app.evaluate("new Promise((resolve) => setTimeout(resolve, 100))")
+
+    day = today() if typed else today() + timedelta(days=1)
+    expect(date_input(app)).to_have_value(day.isoformat())
+    if typed:
+        app.unroute("**/body-weights")
+        button(app, "Speichern").click()
+        expect(history(app)).to_contain_text([german(today())])
+
+
+def test_weight_12_save_and_leave_at_once(app: Page) -> None:
+    open_weight(app)
+    saving = hold(app, "**/body-weights", "POST")
+    enter(app, "82,4")
+    tab(app, "Training")
+    tab(app, "Fortschritt")
+    expect(app.get_by_text("Lädt …")).to_be_visible()
+
+    saving[0].continue_()
+
+    expect(history(app)).to_contain_text(["82,4 kg"])
+    expect(chart(app)).to_have_accessible_name(values_text("82,4"))
+
+
+def test_weight_12_no_sideways_scroll_in_dark_mode(
+    app: Page, device: str | None
+) -> None:
+    if not (device or "").startswith("iPhone"):
+        pytest.skip("only in iPhone size")
+    app.set_viewport_size({"width": 375, "height": 550})
+    app.emulate_media(color_scheme="dark")
+    store(app, 399.99, 400)
+    open_weight(app)
+    enter(app, "399,95")
+    history(app).first.get_by_role("button", name="Ändern").click()
+    expect(history(app)).to_have_count(2)
+
+    assert app.evaluate("document.documentElement.scrollWidth") <= 375

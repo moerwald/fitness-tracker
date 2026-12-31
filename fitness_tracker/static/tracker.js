@@ -1,7 +1,7 @@
 // The component behind the whole page.
 
 import * as api from './api.js';
-import { berlinDay, germanDate } from './dates.js';
+import { berlinDay, followDate, germanDate } from './dates.js';
 import { content, MAX_SETS, newSet, toForm, toWorkout } from './form.js';
 import { germanNumber } from './numbers.js';
 
@@ -27,6 +27,7 @@ export function createTracker() {
     exercises: /** @type {Exercise[]} */ ([]),
     exercisesLoaded: false,
     selectedId: /** @type {number | null} */ (null),
+    weightShown: false, // "Körpergewicht" is chosen in the tab "Fortschritt"
     workouts: /** @type {Workout[]} */ ([]),
     loaded: false, // the history of the selected exercise
     loadError: '',
@@ -190,6 +191,7 @@ export function createTracker() {
 
     /** @param {number | null} id */
     async show(id) {
+      if (id !== null) this.weightShown = false;
       this.clear(id);
       await this.reload();
     },
@@ -202,7 +204,7 @@ export function createTracker() {
     followDay() {
       this.today = berlinDay();
       const { form } = this;
-      if (form && !form.id && !form.frozen) form.date = form.filledDate = this.today;
+      if (form) followDate(form, this.today);
     },
 
     /**
@@ -244,9 +246,12 @@ export function createTracker() {
       return !this.dirty || this.ask('Nicht gespeicherte Eingaben verwerfen?', 'Verwerfen', 'Nein');
     },
 
-    /** @param {HTMLSelectElement} select */
-    showSelection(select) {
-      const value = String(this.selectedId ?? '');
+    /**
+     * @param {HTMLSelectElement} select
+     * @param {boolean} [weight] It shows "Körpergewicht", whatever is selected.
+     */
+    showSelection(select, weight = false) {
+      const value = weight ? 'weight' : String(this.selectedId ?? '');
       this.exercises.map((exercise) => exercise.id); // run again when the list changes
       this.$nextTick(() => { select.value = value; });
     },
@@ -275,7 +280,9 @@ export function createTracker() {
 
     async acceptSuggestion() {
       const exercise = /** @type {Exercise} */ (this.suggestion);
-      if (exercise.id !== this.selectedId) {
+      if (exercise.id === this.selectedId) {
+        this.weightShown = false;
+      } else {
         if (!await this.mayDrop()) return;
         if (!this.exercises.some(({ id }) => id === exercise.id)) {
           this.exercises = [...this.exercises, exercise].sort(byName);

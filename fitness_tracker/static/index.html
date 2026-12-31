@@ -16,11 +16,12 @@
   <link rel="modulepreload" href="/static/numbers.js">
   <link rel="modulepreload" href="/static/progress.js">
   <link rel="modulepreload" href="/static/plot.js">
+  <link rel="modulepreload" href="/static/weight.js">
   <script type="module" src="/static/app.js"></script>
   <script defer src="/static/vendor/alpine-3.17.6.min.js"></script>
 </head>
 <body>
-<main x-data="tracker" x-cloak @visibilitychange.document="onVisibility()" :class="tab">
+<main x-data="tracker" x-cloak @visibilitychange.document="onVisibility()" :class="[tab, weightShown && 'weight']">
   <h1>Fitness-Tracker</h1>
 
   <div class="tabs" role="tablist" aria-label="Ansicht"
@@ -33,7 +34,7 @@
             @click="showTab('progress')">Fortschritt</button>
   </div>
 
-  <div class="card" role="alert" x-show="loadError && !(tab === 'progress' && selected)">
+  <div class="card" role="alert" x-show="loadError && !(tab === 'progress' && (selected || weightShown))">
     <p class="error wrap" x-text="loadError"></p>
     <div class="row">
       <button type="button" @click="retry()" :disabled="busy">Erneut laden</button>
@@ -161,18 +162,52 @@
 
   </div>
 
-  <section id="panel-progress" class="card" role="tabpanel" aria-labelledby="tab-progress"
-           x-data="progress" x-show="tab === 'progress'" x-effect="follow(tab, selectedId, storing)"
-           @visibilitychange.document="onVisibility()">
-    <select aria-label="Übung" x-effect="showSelection($el)" @change="selectExercise($el)" :disabled="busy">
-      <option value="" disabled
-              x-text="exercisesLoaded && !exercises.length ? 'Noch keine Übung' : 'Übung wählen …'"></option>
-      <template x-for="exercise in exercises" :key="exercise.id">
-        <option :value="exercise.id" x-text="exercise.name"></option>
-      </template>
+  <div id="panel-progress" role="tabpanel" aria-labelledby="tab-progress"
+       x-data="progress" x-show="tab === 'progress'" x-effect="follow(tab, subject, storing)"
+       @visibilitychange.document="onVisibility()">
+  <div x-data="bodyweight" x-effect="tend(today, pointsOf)">
+  <section class="card">
+    <select aria-label="Übung" x-effect="showSelection($el, weightShown)" @change="selectSubject($el)"
+            :disabled="busy">
+      <option value="weight">Körpergewicht</option>
+      <optgroup label="Übungen">
+        <option value="" disabled
+                x-text="exercisesLoaded && !exercises.length ? 'Noch keine Übung' : 'Übung wählen …'"></option>
+        <template x-for="exercise in exercises" :key="exercise.id">
+          <option :value="exercise.id" x-text="exercise.name"></option>
+        </template>
+      </optgroup>
     </select>
-    <div x-show="selected">
-      <div class="choices" role="group" aria-label="Wert">
+
+    <template x-if="weightShown && draft">
+      <form id="weight-form" novalidate @submit.prevent="saveDraft()" @input="startDraft($event)">
+      <fieldset class="stack plain" :disabled="busy">
+        <h2 x-text="draft.id ? 'Wert ändern' : 'Neuer Wert'"></h2>
+        <div class="pair">
+          <div>
+            <label for="weight-date">Datum</label>
+            <div class="date">
+              <span aria-hidden="true" x-text="germanDate(draft.date) || 'Datum wählen'"></span>
+              <input id="weight-date" type="date" x-model="draft.date" :max="today" @click="openPicker($el)">
+            </div>
+          </div>
+          <label>Körpergewicht (kg)
+            <input x-model="draft.weight" inputmode="decimal" autocomplete="off">
+          </label>
+        </div>
+        <p class="error" role="alert" x-show="draftError" x-text="draftError"></p>
+        <div class="row">
+          <button class="primary grow" x-text="draft.id ? 'Änderung speichern' : 'Speichern'"></button>
+          <template x-if="draft.id">
+            <button type="button" @click="newDraft()">Abbrechen</button>
+          </template>
+        </div>
+      </fieldset>
+      </form>
+    </template>
+
+    <div x-show="selected || weightShown">
+      <div class="choices" role="group" aria-label="Wert" x-show="!weightShown">
         <template x-for="option in values" :key="option.key">
           <button type="button" :aria-pressed="value === option.key" @click="choose(option.key)"
                   x-text="option.label"></button>
@@ -186,7 +221,7 @@
       </div>
       <p class="picked" role="status" x-text="picked"></p>
       <div class="plot">
-        <canvas x-ref="canvas" role="img" :aria-label="description" :class="{ unused: !description }"></canvas>
+        <canvas role="img" :aria-label="description" :class="{ unused: !description }"></canvas>
         <div class="notice">
           <p x-show="status" x-text="status"></p>
           <p class="error wrap" role="alert" x-show="error" x-text="error"></p>
@@ -195,6 +230,26 @@
       </div>
     </div>
   </section>
+
+  <template x-if="weightShown && weightHistory.length">
+    <section class="history">
+      <h2>Verlauf: Körpergewicht</h2>
+      <template x-for="entry in weightHistory" :key="entry.id">
+        <article class="card entry">
+          <div>
+            <h3 x-text="germanDate(entry.date)"></h3>
+            <span x-text="`${germanNumber(entry.weight)} kg`"></span>
+          </div>
+          <div class="row">
+            <button type="button" @click="editEntry(entry)" :disabled="busy || !draft">Ändern</button>
+            <button type="button" class="danger" @click="deleteEntry(entry)" :disabled="busy">Löschen</button>
+          </div>
+        </article>
+      </template>
+    </section>
+  </template>
+  </div>
+  </div>
 
   <div class="toast" role="status" x-show="message" x-text="message" :class="{ failed }" @click="message = ''"></div>
 

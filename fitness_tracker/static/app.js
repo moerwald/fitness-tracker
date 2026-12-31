@@ -3,8 +3,10 @@
 
 import { createProgress } from './progress.js';
 import { createTracker } from './tracker.js';
+import { createWeight } from './weight.js';
 
 document.addEventListener('alpine:init', () => {
   Alpine.data('tracker', createTracker);
   Alpine.data('progress', createProgress);
+  Alpine.data('bodyweight', createWeight);
 });

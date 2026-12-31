@@ -18,6 +18,16 @@ import { setServerTime } from './dates.js';
  * @property {boolean} in_1_year
  */
 /** @typedef {{ without_weight: boolean, points: ProgressPoint[] }} Progress */
+/** @typedef {{ id: number, date: string, weight: number }} StoredWeight */
+/** @typedef {StoredWeight & { in_3_months: boolean, in_1_year: boolean }} BodyWeight */
+/**
+ * A body weight as it is sent: the text as typed.
+ *
+ * @typedef {object} BodyWeightInput
+ * @property {string} date
+ * @property {string} weight
+ * @property {number} [replaces] The stored value that may be replaced.
+ */
 /**
  * A workout as it is sent: unreadable input goes as typed, see numbers.js.
  *
@@ -36,6 +46,7 @@ import { setServerTime } from './dates.js';
  * @property {boolean} [offline] The request got no answer.
  * @property {Exercise} [existing] The exercise that already has the name.
  * @property {number} [id] The workout that the form has already created.
+ * @property {StoredWeight} [stored] The other body weight of the day.
  */
 
 /**
@@ -132,3 +143,25 @@ export const deleteWorkout = (id) => api('DELETE', `/api/workouts/${id}`);
  * @returns {Promise<Progress>}
  */
 export const getProgress = (exerciseId) => api('GET', `/api/exercises/${exerciseId}/progress`);
+
+/** @returns {Promise<BodyWeight[]>} Newest day first. */
+export const listBodyWeights = () => api('GET', '/api/body-weights');
+
+/**
+ * @param {BodyWeightInput} entry
+ * @returns {Promise<{ id: number }>}
+ */
+export const addBodyWeight = (entry) => api('POST', '/api/body-weights', entry);
+
+/**
+ * @param {number} id
+ * @param {BodyWeightInput} entry
+ * @returns {Promise<{ id: number }>}
+ */
+export const changeBodyWeight = (id, entry) => api('PUT', `/api/body-weights/${id}`, entry);
+
+/**
+ * @param {number} id
+ * @returns {Promise<null>}
+ */
+export const deleteBodyWeight = (id) => api('DELETE', `/api/body-weights/${id}`);

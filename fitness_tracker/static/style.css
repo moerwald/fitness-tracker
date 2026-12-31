@@ -121,9 +121,9 @@ ol { padding-left: 1.5rem; margin: 0.5rem 0; }
 
 .toast.failed { background: #b3261e; color: #fff; }
 
-/* The tab "Fortschritt" fits on the screen without scrolling. */
-main.progress { padding-bottom: 0.75rem; }
-main.progress .card { margin-bottom: 0; }
+/* The chart of an exercise fits on the screen without scrolling. */
+main.progress:not(.weight) { padding-bottom: 0.75rem; }
+main.progress:not(.weight) .card { margin-bottom: 0; }
 
 .tabs { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 0.5rem; }
 .tabs button {
@@ -155,6 +155,15 @@ main.progress .card { margin-bottom: 0; }
   position: relative;
   height: clamp(10rem, 100svh - 21.5rem, 20rem);
 }
+/* Form, chart and history of the body weight are scrolled. */
+#weight-form { margin-top: 1rem; }
+main.weight .choices { margin-top: 1.25rem; }
+main.weight .plot { height: 14rem; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; align-items: end; }
+.history { margin-top: 1rem; }
+.entry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.entry .row { margin-top: 0; }
+main.progress .entry { margin-bottom: 0.5rem; }
 .plot canvas { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .plot canvas.unused { visibility: hidden; }
 
