@@ -315,6 +315,17 @@ def test_weight_10_delete_removes_only_this_value(client: TestClient) -> None:
     assert_error(client.delete(f"{URL}/{entry}"), "nicht mehr", 404)
 
 
+def test_weight_10_old_id_never_meets_a_newer_value(client: TestClient) -> None:
+    gone = saved(client, 82.4)
+    assert client.delete(f"{URL}/{gone}").is_success
+    saved(client, 80, YESTERDAY)  # entered after the deletion
+
+    assert_error(client.delete(f"{URL}/{gone}"), "nicht mehr", 404)
+    assert_error(change(client, gone, 81, TODAY), "nicht mehr", 404)
+
+    assert history(client) == [(YESTERDAY, 80)]
+
+
 @pytest.mark.parametrize(
     ("flag", "first_day", "day_before"),
     [

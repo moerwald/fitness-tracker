@@ -14,7 +14,6 @@ from browser_tests.test_progress import (
     button,
     chart,
     create,
-    exercise_select,
     german,
     hold,
     reading,
@@ -39,6 +38,11 @@ def store(page: Page, weight: float, days_ago: int = 0) -> None:
 
 def stored(page: Page) -> list[float]:
     return [entry["weight"] for entry in page.request.get(URL).json()]
+
+
+def exercise_select(page: Page) -> Locator:
+    """The selection of either tab, also while it offers the body weight."""
+    return page.get_by_role("combobox", name=re.compile("^Übung"))
 
 
 def open_weight(page: Page) -> None:
@@ -129,6 +133,39 @@ def test_weight_2_the_training_tab_stays_as_it_is(app: Page) -> None:
     tab(app, "Fortschritt")
     expect(chart(app)).to_have_accessible_name(re.compile(other))
     expect(weight_input(app)).to_be_hidden()
+
+
+def test_weight_2_a_suggestion_in_the_training_tab_selects_the_exercise(
+    app: Page,
+) -> None:
+    name = create(app, (1, 40))
+    exercise_select(app).select_option(label=name)
+    open_weight(app)
+    tab(app, "Training")
+
+    app.get_by_label("Neue Übung").fill(name)
+    button(app, "Hinzufügen").click()
+    button(app, f"„{name}“ auswählen").click()
+    tab(app, "Fortschritt")
+
+    expect(chart(app)).to_have_accessible_name(re.compile(f"{name}.*40 kg"))
+    expect(weight_input(app)).to_be_hidden()
+
+
+def test_weight_5_form_is_new_again_after_another_selection(app: Page) -> None:
+    name = create(app, (1, 40))
+    store(app, 80, 1)
+    open_weight(app)
+    history(app).first.get_by_role("button", name="Ändern").click()
+    expect(weight_input(app)).to_have_value("80")
+
+    tab(app, "Training")
+    exercise_select(app).select_option(label=name)
+    open_weight(app)
+
+    expect(weight_input(app)).to_have_value("")
+    expect(date_input(app)).to_have_value(today().isoformat())
+    expect(button(app, "Speichern")).to_be_visible()
 
 
 def test_weight_3_and_5_enter_today_with_comma_or_point(app: Page) -> None:
@@ -248,6 +285,47 @@ def test_weight_10_delete_asks_first(app: Page) -> None:
     expect(history(app)).to_contain_text(["80 kg"])
     expect(history(app)).to_have_count(1)
     expect(chart(app)).to_have_accessible_name(re.compile("Ein Tag.*80 kg"))
+
+
+def test_weight_6_error_is_seen_when_the_other_tab_is_open(app: Page) -> None:
+    open_weight(app)
+    saving = hold(app, "**/body-weights", "POST")
+    enter(app, "500")
+    tab(app, "Training")
+
+    saving[0].continue_()
+
+    expect(
+        app.get_by_text("Körpergewicht: Erlaubt sind 20 bis 400 kg.")
+    ).to_be_visible()
+
+
+def test_weight_10_deleting_the_edited_value_closes_its_form(app: Page) -> None:
+    store(app, 82.4)
+    open_weight(app)
+    history(app).first.get_by_role("button", name="Ändern").click()
+    weight_input(app).fill("83")  # also with input: there is nothing left to change
+
+    history(app).first.get_by_role("button", name="Löschen").click()
+    answer(app, "Löschen")
+
+    expect(history(app)).to_have_count(0)
+    expect(weight_input(app)).to_have_value("")
+    expect(button(app, "Speichern")).to_be_visible()
+
+
+def test_weight_11_and_progress_7_time_range_stays(app: Page) -> None:
+    name = create(app, (1, 40))
+    store(app, 90, 500)
+    store(app, 82.4)
+    exercise_select(app).select_option(label=name)
+    tab(app, "Fortschritt")
+    button(app, "3 Monate").click()
+
+    exercise_select(app).select_option("weight")
+
+    expect(chart(app)).to_have_accessible_name(re.compile("Ein Tag.*82,4 kg"))
+    expect(button(app, "3 Monate")).to_have_attribute("aria-pressed", "true")
 
 
 def test_weight_11_ranges_and_reading_a_point(app: Page) -> None:
