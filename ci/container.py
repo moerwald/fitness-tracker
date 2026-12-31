@@ -17,12 +17,15 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from pathlib import Path
+from typing import Any
 
 PROJECT = "fitness-tracker-check"
 IMAGE = "fitness-tracker"
 PORT = "8765"  # not 8000, where your own app runs
 URL = f"http://127.0.0.1:{PORT}"
 START_SECONDS = 30
+STATIC = Path(__file__).resolve().parent.parent / "fitness_tracker" / "static"
 
 
 def run(*command: str) -> str:
@@ -37,7 +40,7 @@ def compose(*args: str) -> str:
     return run("docker", "compose", "-p", PROJECT, *args)
 
 
-def request(path: str, body: dict | None = None) -> tuple[str, str]:
+def request(path: str, body: dict[str, Any] | None = None) -> tuple[str, str]:
     """Content type and text of the answer. Any error status raises."""
     data = None if body is None else json.dumps(body).encode()
     headers = {"Content-Type": "application/json"}
@@ -53,9 +56,11 @@ def answers() -> bool:
     content_type, page = request("/")
     if not content_type.startswith("text/html") or "Fitness-Tracker" not in page:
         return False
-    for name in ("app.js", "style.css", "vendor/alpine-3.17.6.min.js"):
-        if f"/static/{name}" in page:
-            request(f"/static/{name}")
+    if "/static/style.css" in page:
+        request("/static/style.css")
+    # Every module of the page, also those that only other modules import.
+    for script in STATIC.rglob("*.js"):
+        request(f"/static/{script.relative_to(STATIC).as_posix()}")
     return isinstance(json.loads(request("/api/exercises")[1]), list)
 
 

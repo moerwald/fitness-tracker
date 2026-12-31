@@ -46,7 +46,7 @@ GitHub Actions runs these checks for every pull request and every change on `mai
 
 | Check | What it does |
 |---|---|
-| `code` | lock file, Python, JavaScript, CSS and HTML lint |
+| `code` | lock file, Python, JavaScript, CSS and HTML lint, type checks for Python and JavaScript |
 | `backend-tests` | `pytest` |
 | `build` | builds the Docker image that the later checks use |
 | `container` | the app starts, and a saved workout survives a new container |
@@ -65,13 +65,14 @@ GitHub stops the weekly run after 60 days without activity in the repository. To
 
 Dependabot opens pull requests once a week, for versions that are at least 7 days old. Updated by hand: the versions of Node, uv and Python in `.github/workflows/pipeline.yml`, and of the scanners in `ci/get_scanner.sh`. When Dependabot moves the image in the `Dockerfile` to a new Python version, change `UV_PYTHON` in the workflow too.
 
-A pull request can change the checks themselves. Before you merge one from someone else, look at its changes in `.github/`, `ci/` (also the scanner configuration), `Dockerfile` and the lock files (`uv.lock`, `package-lock.json`).
+A pull request can change the checks themselves. Before you merge one from someone else, look at its changes in `.github/`, `ci/` (also the scanner configuration), `Dockerfile` and the lock files (`uv.lock`, `package-lock.json`). Read the whole pull request before you run its checks on your own computer: they execute its code, and `npm run lint` executes the modules of the page too.
 
 ### Run them on your computer
 
 ```sh
 uv run ruff check && uv run ruff format --check && uv run pytest
-npm ci && npm run lint                  # needs Node 22.22 or 24.8 or newer
+uv run --group browser mypy
+npm ci && npm run lint && npm run typecheck   # needs Node 22.22 or 24.8 or newer
 docker build -t fitness-tracker .
 python3 ci/container.py check
 ```

@@ -61,8 +61,13 @@ jobs:
         run: uv run --locked ruff check
       - name: Python format
         run: uv run --locked ruff format --check
-      - name: Install the page linters
+      # The browser group too: mypy checks the browser tests.
+      - name: Python type check
+        run: uv run --locked --group browser mypy
+      - name: Install the page linters and TypeScript
         run: npm ci --ignore-scripts
+      - name: JavaScript type check
+        run: npm run typecheck
       - name: JavaScript, CSS and HTML lint
         run: npm run lint
 

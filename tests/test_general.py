@@ -6,7 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from helpers import add_exercise, assert_error, history, log
+from fastapi.testclient import TestClient
+from helpers import Clock, add_exercise, assert_error, history, log
 
 INVALID = "Anfrage ist ungültig"
 
@@ -28,7 +29,12 @@ INVALID = "Anfrage ist ungültig"
         (("PATCH", "/api/exercises", None), 405, "nicht möglich"),
     ],
 )
-def test_training_15_framework_errors_are_german(client, request_args, status, keyword):
+def test_training_15_framework_errors_are_german(
+    client: TestClient,
+    request_args: tuple[str, str, bytes | None],
+    status: int | None,
+    keyword: str,
+) -> None:
     method, url, content = request_args
 
     response = client.request(
@@ -51,8 +57,14 @@ def test_training_15_framework_errors_are_german(client, request_args, status, k
 )
 @pytest.mark.parametrize("server_zone", ["UTC", "Pacific/Kiritimati", "US/Hawaii"])
 def test_training_16_today_is_the_day_in_berlin(
-    client, clock, monkeypatch, server_zone, utc, berlin_day, next_day
-):
+    client: TestClient,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+    server_zone: str,
+    utc: datetime,
+    berlin_day: str,
+    next_day: str,
+) -> None:
     monkeypatch.setenv("TZ", server_zone)
     time.tzset()
     try:
@@ -70,7 +82,9 @@ def test_training_16_today_is_the_day_in_berlin(
         time.tzset()
 
 
-def test_training_17_workout_typed_before_midnight_can_be_saved_after_it(client, clock):
+def test_training_17_workout_typed_before_midnight_can_be_saved_after_it(
+    client: TestClient, clock: Clock
+) -> None:
     exercise = add_exercise(client)
     url = f"/api/exercises/{exercise['id']}/template"
     clock.now = datetime(2026, 12, 30, 22, 55, tzinfo=UTC)  # 23:55 in Berlin
@@ -83,7 +97,7 @@ def test_training_17_workout_typed_before_midnight_can_be_saved_after_it(client,
     assert client.get(url).json()["date"] == "2026-12-31"
 
 
-def test_training_16_works_without_a_time_zone_database(tmp_path):
+def test_training_16_works_without_a_time_zone_database(tmp_path: Path) -> None:
     script = """
 import sys, zoneinfo
 from datetime import UTC, datetime
