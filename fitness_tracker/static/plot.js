@@ -122,7 +122,9 @@ export function drawPlot(canvas, { points, format, whole, onPick }) {
         y: {
           ...axis,
           grace: '5%',
-          // No weight and no reps below 0.
+          // No weight and no reps below 0. Around a flat line near 0 the library
+          // would widen the axis to below 0, after the limit below.
+          beginAtZero: points.some((point) => point.value <= 1),
           afterDataLimits: (/** @type {{ min: number }} */ scale) => {
             scale.min = Math.max(0, scale.min);
           },
