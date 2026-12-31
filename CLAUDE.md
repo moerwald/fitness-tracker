@@ -35,7 +35,7 @@ FastAPI + SQLite backend, plain HTML + Alpine.js + Chart.js frontend. Keep it li
 
 Rules for all code. The reasons are in `docs/adr/0005-code-structure.adr.md`.
 
-- Python: one router file per feature, Pydantic models in strict mode for input and output, FastAPI dependencies for the database connection and the clock, plain SQL without an ORM, mypy in strict mode.
+- Python: one router file per feature, Pydantic models in strict mode for input and output, FastAPI dependencies for the database connection and the clock, plain SQL without an ORM, mypy in strict mode, type aliases with the `type` statement.
 - JavaScript: one ES module per topic, types as JSDoc comments, no build step.
 - Python checks every rule. Checks in the page are only for convenience.
 

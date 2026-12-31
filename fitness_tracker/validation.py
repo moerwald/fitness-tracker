@@ -64,4 +64,4 @@ def _check_day(value: object, info: ValidationInfo) -> str:
 
 
 # A day up to today, as YYYY-MM-DD. Needs `today` in the validation context.
-Day = Annotated[str, BeforeValidator(_check_day)]
+type Day = Annotated[str, BeforeValidator(_check_day)]

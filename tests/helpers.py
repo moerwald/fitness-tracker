@@ -6,7 +6,7 @@ from httpx2 import Response
 
 TODAY = "2026-12-30"
 
-Set = dict[str, object]
+type Set = dict[str, object]
 
 
 class Clock:
