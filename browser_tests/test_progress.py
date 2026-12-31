@@ -290,6 +290,22 @@ def test_progress_10_failed_loading_can_be_tried_again(app: Page, url: str) -> N
     expect(app.get_by_role("alert")).to_have_count(0)
 
 
+def test_progress_10_waking_up_without_a_connection_keeps_the_chart(
+    app: Page,
+) -> None:
+    open_progress(app, (1, 40))
+    expect(chart(app)).to_have_accessible_name(re.compile("40 kg"))
+    app.route("**/progress", lambda route: route.abort())
+
+    # What the phone sends when the app is on the screen again.
+    with app.expect_event("requestfailed"):
+        app.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    app.evaluate("new Promise((resolve) => setTimeout(resolve, 100))")
+
+    expect(app.get_by_role("alert")).to_have_count(0)
+    expect(chart(app)).to_have_accessible_name(re.compile("40 kg"))
+
+
 def test_progress_11_chart_waits_for_a_save_and_a_delete(app: Page) -> None:
     open_progress(app, (1, 40))
     expect(chart(app)).to_have_accessible_name(re.compile("40 kg"))

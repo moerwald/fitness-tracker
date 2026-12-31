@@ -109,6 +109,39 @@ def test_progress_6_counts_back_from_today_in_berlin(
     assert days_in(client, exercise, "in_3_months") == in_range
 
 
+@pytest.mark.parametrize(
+    ("today", "flag", "first_day", "day_before"),
+    [
+        (
+            datetime(2026, 5, 31, 12, tzinfo=UTC),
+            "in_3_months",
+            "2026-02-28",
+            "2026-02-27",
+        ),
+        (
+            datetime(2028, 2, 29, 12, tzinfo=UTC),
+            "in_1_year",
+            "2027-02-28",
+            "2027-02-27",
+        ),
+    ],
+)
+def test_progress_6_range_starts_on_the_last_day_of_a_short_month(
+    client: TestClient,
+    clock: Clock,
+    today: datetime,
+    flag: str,
+    first_day: str,
+    day_before: str,
+) -> None:
+    clock.now = today
+    exercise = add_exercise(client)
+    log(client, exercise, day_before)
+    log(client, exercise, first_day)
+
+    assert days_in(client, exercise, flag) == [first_day]
+
+
 def test_progress_9_oldest_day_comes_first(client: TestClient) -> None:
     exercise = add_exercise(client)
     for day in ("2026-10-05", "2025-01-02", "2026-12-30", "2026-03-04"):
