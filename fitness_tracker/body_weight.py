@@ -1,6 +1,5 @@
 """Body weight: one value per day."""
 
-import math
 import re
 import sqlite3
 from typing import Annotated, Any
@@ -37,10 +36,11 @@ def _check_replaces(value: object) -> float | None:
     """The stored weight that the user has agreed to replace."""
     if value is None:
         return None
+    # Compared before it becomes a float, which a huge whole number cannot.
     if type(value) not in (int, float):
         raise ValueError(INVALID_REQUEST)
     assert isinstance(value, int | float)
-    if not math.isfinite(value):
+    if not MIN_WEIGHT <= value <= MAX_WEIGHT:
         raise ValueError(INVALID_REQUEST)
     return float(value)
 
@@ -88,6 +88,12 @@ def _ask(stored: Stored, new: float) -> ApiError:
         f" Durch {_german(new)} kg ersetzen?"
     )
     return ApiError(ReplaceError(message=message, stored=stored), 409)
+
+
+def _require(conn: sqlite3.Connection, weight_id: int) -> None:
+    query = "SELECT 1 FROM body_weight WHERE id = ?"
+    if not conn.execute(query, (weight_id,)).fetchone():
+        raise _not_found()
 
 
 def _store(conn: sqlite3.Connection, own_id: int | None, new: BodyWeightIn) -> Saved:
@@ -162,11 +168,11 @@ def change_body_weight(
     weight_id: Id, body: dict[Any, Any], database: Database, today: Today
 ) -> Saved:
     with database() as conn:
+        _require(conn, weight_id)  # 404 before anything about the body
+        new = read(BodyWeightIn, body, {"today": today})  # without the write lock
         conn.execute("BEGIN IMMEDIATE")
-        query = "SELECT 1 FROM body_weight WHERE id = ?"
-        if not conn.execute(query, (weight_id,)).fetchone():
-            raise _not_found()
-        return _store(conn, weight_id, read(BodyWeightIn, body, {"today": today}))
+        _require(conn, weight_id)  # it can have been deleted meanwhile
+        return _store(conn, weight_id, new)
 
 
 @router.delete("/api/body-weights/{weight_id}", status_code=204)
