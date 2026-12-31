@@ -39,6 +39,16 @@ MIGRATIONS = [
         )
         """,
     ),
+    (
+        # AUTOINCREMENT: an old page never changes or deletes a newer value by id.
+        """
+        CREATE TABLE body_weight (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            day TEXT NOT NULL UNIQUE,
+            weight REAL NOT NULL CHECK (weight > 0)
+        )
+        """,
+    ),
 ]
 
 
