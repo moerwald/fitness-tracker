@@ -313,7 +313,10 @@ export function createTracker() {
       const question = `Die Übung „${name}“ und alle ihre Trainings endgültig löschen?`;
       if (!await this.ask(question, 'Löschen', 'Abbrechen')) return;
       this.run(async () => {
-        await api.deleteExercise(id);
+        await this.store(async () => {
+          await api.deleteExercise(id);
+          this.clear(null); // before the chart asks for it again
+        });
         this.exercises = this.exercises.filter((exercise) => exercise.id !== id);
         this.notify('Übung gelöscht.');
         await this.show(null);

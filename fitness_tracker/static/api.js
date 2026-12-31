@@ -33,6 +33,7 @@ import { setServerTime } from './dates.js';
  * @typedef {object} ApiError
  * @property {string} message
  * @property {number} [status]
+ * @property {boolean} [offline] The request got no answer.
  * @property {Exercise} [existing] The exercise that already has the name.
  * @property {number} [id] The workout that the form has already created.
  */
@@ -53,7 +54,7 @@ async function api(method, url, body) {
       signal: AbortSignal.timeout?.(20000),
     });
   } catch {
-    throw { message: 'Keine Verbindung zum Server.' };
+    throw { message: 'Keine Verbindung zum Server.', offline: true };
   }
   const serverTime = response.headers.get('X-Server-Time');
   if (serverTime) setServerTime(Number(serverTime));

@@ -4,6 +4,7 @@
 interface AlpineMagics {
   $refs: { canvas: HTMLCanvasElement; confirm: HTMLDialogElement; formCard: HTMLElement };
   $nextTick(callback: () => void): void;
+  $watch(property: string, callback: (value: string, before: string) => void): void;
 }
 
 declare const Alpine: {

@@ -54,6 +54,37 @@ def button(page: Page, name: str) -> Locator:
     return page.get_by_role("button", name=name, exact=True)
 
 
+def reading(page: Page) -> Locator:
+    """Date and value of the tapped point."""
+    return page.locator("#panel-progress").get_by_role("status")
+
+
+def pressed(page: Page, *names: str) -> None:
+    for name in names:
+        expect(button(page, name)).to_have_attribute("aria-pressed", "true")
+
+
+def hold(page: Page, url: str, method: str = "GET") -> list[Route]:
+    """Keeps the first such request back until the test lets it go on."""
+    held: list[Route] = []
+
+    def keep(route: Route) -> None:
+        if route.request.method == method and not held:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(url, keep)
+    return held
+
+
+def axis_labels(page: Page, axis: str) -> list[str]:
+    """As Chart.js draws them: a canvas has no text to read."""
+    script = "(c, axis) => Chart.getChart(c).scales[axis].ticks.map((t) => t.label)"
+    labels: list[str] = chart(page).evaluate(script, axis)
+    return labels
+
+
 def open_progress(page: Page, *workouts: tuple[int, float]) -> str:
     name = create(page, *workouts)
     exercise_select(page).select_option(label=name)
@@ -85,6 +116,24 @@ def test_progress_1_and_2_tabs_share_the_exercise(app: Page) -> None:
     expect(exercise_select(app).locator("option:checked")).to_have_text(other)
 
 
+def test_progress_1_late_answer_of_another_exercise_is_ignored(app: Page) -> None:
+    other = create(app, (1, 20))
+    name = create(app, (1, 40))
+    held = hold(app, "**/progress")
+    exercise_select(app).select_option(label=name)
+    tab(app, "Fortschritt")
+    expect(app.get_by_text("Lädt …")).to_be_visible()
+    exercise_select(app).select_option(label=other)
+    expect(chart(app)).to_have_accessible_name(re.compile(other))
+
+    with app.expect_response("**/progress") as late:
+        held[0].continue_()
+    late.value.finished()
+    app.evaluate("new Promise((resolve) => setTimeout(resolve, 100))")
+
+    expect(chart(app)).to_have_accessible_name(re.compile(f"{other}.*20 kg"))
+
+
 def test_progress_2_unsaved_input_stays_and_is_protected(app: Page) -> None:
     other = create(app, (1, 20))
     name = create(app, (1, 40))
@@ -101,44 +150,81 @@ def test_progress_2_unsaved_input_stays_and_is_protected(app: Page) -> None:
     expect(app.get_by_label("Gewicht (kg)").first).to_have_value("45")
 
 
-def test_progress_4_5_and_7_choices_of_value_and_time_range(app: Page) -> None:
-    pullups = create(app, (1, 0))
-    open_progress(app, (200, 40), (1, 50))
-    for name in ("Höchstgewicht", "Alles"):
-        expect(button(app, name)).to_have_attribute("aria-pressed", "true")
+def test_progress_4_and_6_each_choice_shows_its_values(app: Page) -> None:
+    open_progress(app, (500, 40), (1, 50))
+    pressed(app, "Höchstgewicht", "Alles")
+    old = german(today() - timedelta(days=500))  # "Alles" has no limit
+    expect(chart(app)).to_have_accessible_name(
+        re.compile(f"^Diagramm Höchstgewicht.*2 Trainingstage. Erster {old}: 40 kg")
+    )
 
     button(app, "Volumen").click()
-    button(app, "3 Monate").click()
     expect(chart(app)).to_have_accessible_name(
-        re.compile(r"^Diagramm Volumen.*Ein Trainingstag.*500 kg")
+        re.compile("^Diagramm Volumen.*40.*400 kg.*500 kg")
     )
+    button(app, "Meiste Wiederholungen").click()
+    expect(chart(app)).to_have_accessible_name(
+        re.compile("^Diagramm Meiste Wiederholungen.*10 Wdh")
+    )
+    button(app, "3 Monate").click()
+    expect(chart(app)).to_have_accessible_name(re.compile("Ein Trainingstag"))
+
+
+def test_progress_5_and_7_choices_stay_until_the_app_is_opened_again(
+    app: Page,
+) -> None:
+    pullups = create(app, (1, 0))
+    other = create(app, (1, 30))
+    name = open_progress(app, (1, 50))
+    button(app, "Volumen").click()
+    button(app, "3 Monate").click()
+
+    exercise_select(app).select_option(label=other)
+    expect(chart(app)).to_have_accessible_name(re.compile(f"Volumen, {other}"))
+    tab(app, "Training")
+    tab(app, "Fortschritt")
+    expect(chart(app)).to_have_accessible_name(re.compile(f"Volumen, {other}"))
+    pressed(app, "Volumen", "3 Monate")
 
     exercise_select(app).select_option(label=pullups)
     expect(chart(app)).to_have_accessible_name(
         re.compile("^Diagramm Meiste Wiederholungen")
     )
+    # The user's own choice for this exercise survives a change of the tab.
+    button(app, "Höchstgewicht").click()
     tab(app, "Training")
     tab(app, "Fortschritt")
-    expect(button(app, "Meiste Wiederholungen")).to_have_attribute(
-        "aria-pressed", "true"
-    )
-    expect(button(app, "3 Monate")).to_have_attribute("aria-pressed", "true")
+    expect(chart(app)).to_have_accessible_name(re.compile("^Diagramm Höchstgewicht"))
 
+    button(app, "Volumen").click()
     app.reload()
+    exercise_select(app).select_option(label=name)
     tab(app, "Fortschritt")
-    exercise_select(app).select_option(index=1)
-    expect(button(app, "Alles")).to_have_attribute("aria-pressed", "true")
+    pressed(app, "Höchstgewicht", "Alles")
+
+
+def test_progress_4_choice_while_loading_counts(app: Page) -> None:
+    held = hold(app, "**/progress")
+    open_progress(app, (1, 0))  # without weight
+    button(app, "Volumen").click()
+
+    held[0].continue_()
+
+    expect(chart(app)).to_have_accessible_name(re.compile("^Diagramm Volumen"))
 
 
 def test_progress_8_tapping_near_a_point_shows_date_and_value(app: Page) -> None:
+    other = create(app, (1, 20))
     open_progress(app, (3, 62.5))
     expect(chart(app)).to_be_visible()
-    reading = app.locator("#panel-progress").get_by_role("status")
-    expect(reading).to_have_text("")
+    expect(reading(app)).to_have_text("")
 
     tap(app, 0.65)  # the only point is in the middle
+    expect(reading(app)).to_have_text(f"{german(today() - timedelta(days=3))}: 62,5 kg")
 
-    expect(reading).to_have_text(f"{german(today() - timedelta(days=3))}: 62,5 kg")
+    exercise_select(app).select_option(label=other)
+    expect(chart(app)).to_have_accessible_name(re.compile(other))
+    expect(reading(app)).to_have_text("")
 
 
 def test_progress_9_points_are_as_far_apart_as_their_days(app: Page) -> None:
@@ -149,24 +235,43 @@ def test_progress_9_points_are_as_far_apart_as_their_days(app: Page) -> None:
     # Right of the middle. With equal steps, the middle day would be nearest.
     tap(app, 0.7)
 
-    expect(app.locator("#panel-progress").get_by_role("status")).to_have_text(
-        f"{german(today())}: 40 kg"
-    )
+    expect(reading(app)).to_have_text(f"{german(today())}: 40 kg")
+
+
+def test_progress_9_and_12_axis_near_the_values_with_german_labels(app: Page) -> None:
+    open_progress(app, (20, 100.05), (1, 100.15))
+    button(app, "Volumen").click()  # 1.000,5 and 1.001,5 kg
+    expect(chart(app)).to_have_accessible_name(re.compile("^Diagramm Volumen"))
+
+    lowest = chart(app).evaluate("(c) => Chart.getChart(c).scales.y.min")
+    assert 0 < lowest <= 1000.5
+    values = axis_labels(app, "y")
+    assert all(re.fullmatch(r"1\.00\d(,\d+)? kg", label) for label in values), values
+    assert any("," in label for label in values), values
+    days = axis_labels(app, "x")
+    assert all(re.fullmatch(r"\d\d\.\d\d\.", label) for label in days), days
 
 
 def test_progress_10_no_workout_and_nothing_in_the_range(app: Page) -> None:
     empty = create(app)
     open_progress(app, (500, 40))
     button(app, "1 Jahr").click()
-    expect(app.get_by_text("Kein Training in diesem Zeitraum.")).to_be_visible()
+    message = app.get_by_text("Kein Training in diesem Zeitraum.", exact=True)
+    expect(message).to_be_visible()
     expect(chart(app)).to_be_hidden()
 
     exercise_select(app).select_option(label=empty)
-    expect(app.locator("#panel-progress").get_by_text("Noch kein")).to_be_visible()
+    message = app.locator("#panel-progress").get_by_text(
+        "Noch kein Training.", exact=True
+    )
+    expect(message).to_be_visible()
     expect(chart(app)).to_be_hidden()
 
 
-@pytest.mark.parametrize("url", ["**/progress", "**/static/vendor/chart-*"])
+# The values, the library, or everything about the exercise, as without a network.
+@pytest.mark.parametrize(
+    "url", ["**/progress", "**/static/vendor/chart-*", "**/api/exercises/**"]
+)
 def test_progress_10_failed_loading_can_be_tried_again(app: Page, url: str) -> None:
     def lose(route: Route) -> None:
         route.abort()
@@ -180,18 +285,32 @@ def test_progress_10_failed_loading_can_be_tried_again(app: Page, url: str) -> N
 
     expect(chart(app)).to_be_visible()
     expect(app.get_by_role("alert")).to_have_count(0)
+    tab(app, "Training")  # the one retry is enough for both tabs
+    expect(app.get_by_role("heading", name="Neues Training")).to_be_visible()
+    expect(app.get_by_role("alert")).to_have_count(0)
 
 
-def test_progress_11_saved_workout_is_in_the_chart(app: Page) -> None:
+def test_progress_11_chart_waits_for_a_save_and_a_delete(app: Page) -> None:
     open_progress(app, (1, 40))
     expect(chart(app)).to_have_accessible_name(re.compile("40 kg"))
     tab(app, "Training")
 
+    saving = hold(app, "**/workouts", "POST")
     app.get_by_label("Gewicht (kg)").first.fill("47,5")
     button(app, "Training speichern").click()
-    tab(app, "Fortschritt")  # at once, also while it is being saved
-
+    tab(app, "Fortschritt")  # while it is being saved
+    expect(app.get_by_text("Lädt …")).to_be_visible()
+    saving[0].continue_()
     expect(chart(app)).to_have_accessible_name(re.compile("2 Trainingstage.*47,5 kg"))
+
+    tab(app, "Training")
+    deleting = hold(app, "**/api/workouts/*", "DELETE")
+    app.get_by_role("article").first.get_by_role("button", name="Löschen").click()
+    app.get_by_role("dialog").get_by_role("button", name="Löschen").click()
+    tab(app, "Fortschritt")  # while it is being deleted
+    expect(app.get_by_text("Lädt …")).to_be_visible()
+    deleting[0].continue_()
+    expect(chart(app)).to_have_accessible_name(re.compile("Ein Trainingstag.*40 kg"))
 
 
 def test_progress_12_fits_on_a_small_iphone(app: Page, device: str | None) -> None:

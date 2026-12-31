@@ -19,6 +19,8 @@ import { drawPlot, loadLibrary } from './plot.js';
  * @property {number | null} selectedId
  * @property {{ name: string } | undefined} selected
  * @property {boolean} storing A workout is being saved or deleted.
+ * @property {boolean} missing Something of the training tab is not loaded.
+ * @property {() => void} retry
  * @property {(message: string, failed: boolean) => void} notify
  * @property {() => Promise<void>} reload
  */
@@ -42,8 +44,13 @@ export function createProgress() {
   // react to its own changes.
   let turn = 0; // of load(), so that only the latest one counts
   let plot = /** @type {{ destroy(): void } | null} */ (null);
-  let shownId = /** @type {number | null} */ (null); // the last exercise with workouts
+  // The last exercise with workouts, or with a value chosen by the user.
+  let shownId = /** @type {number | null} */ (null);
 
+  // Beware of the names: Alpine merges this component with the tracker, and a
+  // name here silently replaces the tracker's. A `form` or `dirty` here would
+  // switch off the protection of unsaved input. A form in this tab needs its own
+  // component with its own names.
   return {
     // Only for the type check: it adds nothing, Alpine provides these itself.
     .../** @type {AlpineMagics} */ ({}),
@@ -57,11 +64,16 @@ export function createProgress() {
     loading: false,
     error: '',
     picked: '', // date and value of the tapped point
-    description: '', // of the chart, for screen readers
+    title: '', // the value that the chart shows
+    summary: '', // of its points, empty without a chart
 
     init() {
       // The colors of the chart do not follow the mode by themselves.
       matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this.draw());
+      // The time ranges count back from today, also while the chart is open.
+      this.$watch('today', (_, before) => {
+        if (before) this.refresh(); // not when the day is set for the first time
+      });
     },
 
     // The component around this one. Alpine lets `this` reach into it.
@@ -79,6 +91,12 @@ export function createProgress() {
     get inRange() {
       const { points, range } = this;
       return (points ?? []).filter((point) => range === 'all' || point[range]);
+    },
+
+    /** @returns {string} Of the chart, for screen readers. */
+    get description() {
+      // A getter: the exercise can get a new name while the chart stays.
+      return this.summary && `Diagramm ${this.title}, ${this.tracker.selected?.name}. ${this.summary}`;
     },
 
     /** @returns {string} Why there is no chart. */
@@ -100,16 +118,22 @@ export function createProgress() {
       queueMicrotask(() => this.load(tab === 'progress' ? id : null, { storing }));
     },
 
-    // The page can come back on another day.
+    // The page can come back, also on another day.
     onVisibility() {
+      if (document.visibilityState === 'visible') this.refresh();
+    },
+
+    // Asks again. A chart that is shown stays meanwhile.
+    refresh() {
       const { tab, selectedId, storing } = this.tracker;
-      if (document.visibilityState !== 'visible' || tab !== 'progress') return;
-      this.load(selectedId, { storing, refresh: this.points !== null });
+      if (tab === 'progress') this.load(selectedId, { storing, refresh: this.points !== null });
     },
 
     again() {
-      const { selectedId, storing } = this.tracker;
+      const { selectedId, storing, missing } = this.tracker;
       this.load(selectedId, { storing });
+      // The other tab may have lost the same connection.
+      if (missing) this.tracker.retry();
     },
 
     /**
@@ -139,8 +163,10 @@ export function createProgress() {
         this.points = progress.points;
         this.draw();
       } catch (thrown) {
-        if (mine !== turn || refresh) return;
         const error = /** @type {ApiError} */ (thrown);
+        // Without a connection, a chart that is shown stays.
+        if (mine !== turn || (refresh && error.offline)) return;
+        this.discard();
         this.loading = false;
         if (error.status === 404) {
           // Deleted elsewhere: show what is really there.
@@ -162,7 +188,7 @@ export function createProgress() {
       plot?.destroy();
       plot = null;
       this.picked = '';
-      this.description = '';
+      this.summary = '';
       const { value, inRange } = this;
       if (!inRange.length) return;
 
@@ -173,7 +199,6 @@ export function createProgress() {
       const points = inRange.map((point) => ({ date: point.date, value: point[value] }));
       const oneDay = (/** @type {PlotPoint} */ point) => `${germanDate(point.date)}: ${format(point.value)}`;
 
-      const { selected } = this.tracker;
       const numbers = points.map((point) => point.value);
       const [start] = /** @type {[PlotPoint]} */ (points);
       const end = /** @type {PlotPoint} */ (points.at(-1));
@@ -181,8 +206,8 @@ export function createProgress() {
         ? `Ein Trainingstag, ${oneDay(start)}.`
         : `${points.length} Trainingstage. Erster ${oneDay(start)}, letzter ${oneDay(end)}. `
           + `Niedrigster Wert ${format(Math.min(...numbers))}, höchster ${format(Math.max(...numbers))}.`;
-      // Without the second point after "Wdh."
-      this.description = `Diagramm ${label}, ${selected?.name}. ${summary.replaceAll('..', '.')}`;
+      this.title = label;
+      this.summary = summary.replaceAll('..', '.'); // no second point after "Wdh."
 
       plot = drawPlot(/** @type {HTMLCanvasElement} */ (this.$refs.canvas), {
         points,
@@ -196,6 +221,8 @@ export function createProgress() {
     choose(key) {
       this.choice = key;
       this.override = null;
+      // Also while loading: the answer must not replace this choice.
+      shownId = this.tracker.selectedId;
       this.draw();
     },
 

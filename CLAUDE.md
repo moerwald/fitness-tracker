@@ -114,6 +114,7 @@ Page, in `fitness_tracker/static/`, without a build step:
 - The tab "Fortschritt" fetches its values each time it is shown, but not while a workout is being saved or deleted (`store()` in `tracker.js`).
 - Types are JSDoc comments, checked by TypeScript (`tsconfig.json`). `types/page.d.ts` describes what is used of Alpine.js.
 - In the page, user actions go through `run()`, which disables the controls meanwhile. `reload()` fetches data again and never throws, so a failed reload is not mistaken for a failed save.
+- Alpine merges nested components: a name in an inner component silently replaces the same name of the tracker. A `form` or `dirty` in the progress component would switch off the protection of unsaved input. A form in the tab "Fortschritt" needs its own component with its own names.
 - Show user text only with `x-text`, never as HTML. Browser dialogs and native date display would not be German, so the page has its own confirm dialog and draws the date itself over an invisible date input.
 
 Pipeline: `.github/workflows/pipeline.yml`, its scripts are in `ci/`. Its job names are required checks on `main`: do not rename them without telling the user. Node is used only for linting and type checks.
