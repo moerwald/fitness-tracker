@@ -136,7 +136,7 @@ main.progress .card { margin-bottom: 0; }
 
 .choices { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.5rem; }
 .choices button {
-  flex: auto;
+  flex: 1 1 min-content; /* so they share one row if the words fit */
   padding: 0.25rem 0.125rem;
   font-size: 0.875rem;
   line-height: 1.2;

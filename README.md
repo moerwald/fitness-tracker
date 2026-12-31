@@ -1,6 +1,6 @@
 # fitness-tracker
 
-A gym tracker for one person, made for the phone. You log one exercise at a time (date, weight and reps for each set, optional note) and see the history of each exercise. The text in the app is German.
+A gym tracker for one person, made for the phone. You log one exercise at a time (date, weight and reps for each set, optional note), see the history of each exercise and a chart of your progress. The text in the app is German.
 
 ## Start
 
@@ -105,4 +105,4 @@ In a private repository, GitHub enforces rulesets only with a paid plan.
 
 ## License of included software
 
-The page uses Alpine.js (MIT). Its license is in `fitness_tracker/static/vendor/`.
+The page uses Alpine.js and Chart.js (both MIT). Their licenses are in `fitness_tracker/static/vendor/`.

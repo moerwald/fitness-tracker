@@ -128,7 +128,7 @@ export function drawPlot(canvas, { points, format, whole, onPick }) {
           },
           ticks: {
             color: text,
-            padding: 6,
+            padding: 10, // room for a point on the axis
             maxTicksLimit: 6,
             precision: whole ? 0 : undefined,
             callback: (/** @type {number} */ value) => format(value),
