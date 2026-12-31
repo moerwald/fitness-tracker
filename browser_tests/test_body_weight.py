@@ -9,7 +9,8 @@ from datetime import timedelta
 
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
-from test_progress import (
+
+from browser_tests.test_progress import (
     button,
     chart,
     create,
@@ -121,7 +122,7 @@ def test_weight_2_the_training_tab_stays_as_it_is(app: Page) -> None:
     tab(app, "Training")
     expect(app.get_by_label("Gewicht (kg)").first).to_have_value("45")
 
-    exercise_select(app).select_option("weight")
+    open_weight(app)
     tab(app, "Training")
     exercise_select(app).select_option(label=other)
     answer(app, "Verwerfen")
