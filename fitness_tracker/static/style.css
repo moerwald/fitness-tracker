@@ -6,6 +6,8 @@
   --border: #8a909c;
   --primary: #1d5fd0;
   --danger: #b3261e;
+  --line: #2a78d6;
+  --grid: #e3e5e9;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -16,6 +18,8 @@
     --border: #6b7280;
     --primary: #2f6fdb;
     --danger: #ff8a80;
+    --line: #3987e5;
+    --grid: #30353e;
   }
 }
 
@@ -35,7 +39,7 @@ main {
   padding: 0.75rem 0.75rem 6rem;
 }
 
-h1 { font-size: 1.4rem; }
+h1 { font-size: 1.4rem; margin: 0 0 0.5rem; }
 h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
 h3 { font-size: 1.05rem; margin: 0; }
 h1, h2, h3, p, li, .wrap, option { overflow-wrap: anywhere; }
@@ -116,6 +120,58 @@ ol { padding-left: 1.5rem; margin: 0.5rem 0; }
 }
 
 .toast.failed { background: #b3261e; color: #fff; }
+
+/* The tab "Fortschritt" fits on the screen without scrolling. */
+main.progress { padding-bottom: 0.75rem; }
+main.progress .card { margin-bottom: 0; }
+
+.tabs { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 0.5rem; }
+.tabs button {
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+}
+.tabs button[aria-selected="true"] { border-color: var(--primary); font-weight: 600; }
+
+.choices { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.5rem; }
+.choices button {
+  flex: auto;
+  padding: 0.25rem 0.125rem;
+  font-size: 0.875rem;
+  line-height: 1.2;
+}
+.choices button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
+
+.picked {
+  min-height: 1.5rem;
+  margin: 0.25rem 0 0;
+  text-align: center;
+  font-weight: 600;
+}
+
+/* As high as the screen has room for. svh: with the bars of the browser. */
+.plot {
+  position: relative;
+  height: clamp(10rem, 100svh - 21.5rem, 20rem);
+}
+.plot canvas { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.plot canvas.unused { visibility: hidden; }
+
+/* Messages in the place of the chart. */
+.notice {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  text-align: center;
+  pointer-events: none;
+}
+.notice p { margin: 0; }
+.notice button { pointer-events: auto; }
 
 dialog {
   background: var(--card);
