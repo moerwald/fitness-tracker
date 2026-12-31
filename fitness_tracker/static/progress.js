@@ -177,12 +177,12 @@ export function createProgress() {
       const numbers = points.map((point) => point.value);
       const [start] = /** @type {[PlotPoint]} */ (points);
       const end = /** @type {PlotPoint} */ (points.at(-1));
-      this.description = `Diagramm ${label}, ${selected?.name}. ` + (points.length === 1
+      const summary = points.length === 1
         ? `Ein Trainingstag, ${oneDay(start)}.`
         : `${points.length} Trainingstage. Erster ${oneDay(start)}, letzter ${oneDay(end)}. `
-          + `Niedrigster Wert ${format(Math.min(...numbers))}, höchster ${format(Math.max(...numbers))}.`)
-      .replaceAll('..', '.'); // after "Wdh."
-
+          + `Niedrigster Wert ${format(Math.min(...numbers))}, höchster ${format(Math.max(...numbers))}.`;
+      // Without the second point after "Wdh."
+      this.description = `Diagramm ${label}, ${selected?.name}. ${summary.replaceAll('..', '.')}`;
 
       plot = drawPlot(/** @type {HTMLCanvasElement} */ (this.$refs.canvas), {
         points,
