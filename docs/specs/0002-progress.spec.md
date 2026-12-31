@@ -56,6 +56,7 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **Then** the chart shows only the days in this range, counted back from today
 - "Alles" is chosen at the start.
 - The first day of the range counts too: on 30.12.2026, "3 Monate" starts on 30.09.2026. (Proposal)
+- If the day does not exist, the range starts on the last day of that month: on 31.05.2026, "3 Monate" starts on 28.02.2026. (User)
 
 ### PROGRESS-7: The choice stays (Proposal)
 
@@ -87,6 +88,8 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **Then** I see "Kein Training in diesem Zeitraum."
 - **When** the values cannot be loaded
 - **Then** I see an error and can try again
+- **When** the phone wakes up without a connection, and the chart is already open
+- **Then** the chart stays, without an error (User)
 
 ### PROGRESS-11: Always up to date (Proposal)
 
