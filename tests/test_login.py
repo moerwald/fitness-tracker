@@ -1137,6 +1137,32 @@ def test_login_16_the_new_cookie_is_as_safe_and_lasts_as_long(
     assert is_in(restarted)
 
 
+@pytest.mark.parametrize(
+    ("at_login", "at_change"),
+    [("https", "http"), ("http", "https"), ("https", "https")],
+)
+def test_login_16_the_device_stays_secure_after_the_change(
+    device: TestClient, clock: Clock, at_login: str, at_change: str
+) -> None:
+    """A proxy ends HTTPS and does not say so: only the Origin tells."""
+
+    # The cookie is sent by hand: the client keeps a Secure one to https.
+    def cookie(response: Response) -> dict[str, str]:
+        return {"Cookie": response.headers["set-cookie"].split(";")[0]}
+
+    first = enter(device, PASSPHRASE, Origin=f"{at_login}://127.0.0.1")
+    origin = f"{at_change}://127.0.0.1"
+    changed = change_password(device, Origin=origin, **cookie(first))
+    assert "Secure" in changed.headers["set-cookie"]
+    clock.now += timedelta(days=1)
+
+    # A GET sends no Origin: only the stored session knows.
+    renewed = device.get("/api/exercises", headers=cookie(changed))
+
+    assert renewed.status_code == 200
+    assert "Secure" in renewed.headers["set-cookie"]
+
+
 def test_login_16_a_wrong_old_password_changes_nothing(
     app: FastAPI, db_path: Path
 ) -> None:

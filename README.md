@@ -51,7 +51,7 @@ For scripts, `--stdin` reads the password from the first line of standard input.
 
 ## A lost phone
 
-The app stays logged in on the phone, so the phone's own lock is the real protection. If you lose it, log out all devices: tap "Menü" → "Überall abmelden" on another device, or run the password command on the server. Make sure that you can reach the server without the phone, for example without a key or a code that only the phone has.
+The app stays logged in on the phone, so the phone's own lock is the real protection. If you lose it, log out all devices: tap "Menü" → "Überall abmelden" on another device, or run the password command on the server. Make sure that you can reach the server without the phone, for example without a key or a code that only the phone has. A browser on the phone may fill in the saved password, so whoever finds it could change it. If all other devices are logged out too, set a new password with the command on the server.
 
 ## Data
 

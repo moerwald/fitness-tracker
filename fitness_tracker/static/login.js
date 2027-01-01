@@ -32,6 +32,16 @@ import * as api from './api.js';
  * }} Page
  */
 
+// In sessionStorage: the login form of the page that is loaded anew says that the
+// password has been changed.
+const CHANGED = 'passwordChanged';
+
+function takeChanged() {
+  const changed = sessionStorage.getItem(CHANGED) !== null;
+  sessionStorage.removeItem(CHANGED);
+  return changed;
+}
+
 /** @param {unknown} component */
 const page = (component) => /** @type {Page} */ (component);
 
@@ -56,6 +66,13 @@ export function createLogin() {
     refused: false, // an action was not carried out because the login had ended
     // Where the page was when it was hidden, until it has been scrolled back.
     scrollAt: /** @type {number | null} */ (null),
+    // The latest request of this page to change the password. Its answer brings
+    // a new cookie.
+    passwordChange: /** @type {Promise<unknown> | null} */ (null),
+    passwordChanged: false, // to be said on the login form
+    // A change got no answer and may have been made (LOGIN-18).
+    lostChange: false,
+    ending: false, // endLoggedOut() is running
     // Unsaved input of the body weight, set by its component.
     weightInput: () => false,
 
@@ -66,13 +83,55 @@ export function createLogin() {
         || (renaming !== null && renaming !== selected?.name);
     },
 
-    /** @param {'out' | 'changed'} news Of the login, for the other tabs. */
+    /** @param {'out' | 'changed' | 'unsure'} news Of the login, for the other tabs. */
     tellTabs(news) {
       tabs.postMessage(news);
     },
 
+    outCount() {
+      return loggedOutElsewhere;
+    },
+
+    // Not known whether the device is logged out: nothing is shown.
+    notConfirmed() {
+      this.lock({ message: '' });
+      this.loginError = 'Das Abmelden ist nicht bestätigt.';
+    },
+
+    /**
+     * Another tab has logged out while this page changed the password, or after
+     * that. The logout may have been refused for the old cookie, and the new one
+     * would keep the device logged in: this page ends it (LOGIN-5).
+     *
+     * @param {Promise<unknown>} change
+     */
+    async endLoggedOut(change) {
+      this.lock({ message: '' });
+      if (this.ending) return;
+      this.ending = true;
+      await change.catch(() => {}); // only now the browser has the new cookie
+      const { refused } = this;
+      try {
+        await api.logOut();
+        this.tellTabs('out'); // a tab may have loaded its data anew meanwhile
+      } catch (thrown) {
+        if (/** @type {ApiError} */ (thrown).status !== 401) {
+          this.tellTabs('unsure');
+          this.notConfirmed();
+          this.ending = false;
+          return;
+        }
+      }
+      this.refused = refused; // nothing that the user did was refused
+      this.ending = false;
+      if (this.unsaved()) return;
+      if (this.passwordChanged) sessionStorage.setItem(CHANGED, '');
+      leave(page(this));
+    },
+
     // Another tab has logged this device out (LOGIN-5), or changed the password.
     listenToTabs() {
+      this.passwordChanged = takeChanged(); // of the page before this one
       tabs.onmessage = ({ data }) => {
         if (data === 'changed') {
           // This browser has a new cookie (LOGIN-16). A request that is refused
@@ -82,8 +141,10 @@ export function createLogin() {
           return;
         }
         loggedOutElsewhere += 1;
+        if (data === 'unsure') this.notConfirmed();
+        else if (this.passwordChange) this.endLoggedOut(this.passwordChange);
         // Without input, nothing of this page stays. With input it is hidden.
-        if (this.unsaved()) this.lock({ message: '' });
+        else if (this.unsaved()) this.lock({ message: '' });
         else leave(page(this));
       };
     },
@@ -174,12 +235,16 @@ export function createLogin() {
       // After run(), which clears the message.
       if (this.refused) self.notify('Die letzte Aktion wurde nicht ausgeführt.', true);
       this.refused = false;
+      if (this.passwordChanged) self.notify('Passwort geändert.');
+      this.passwordChanged = false;
+      this.lostChange = false;
       await loading;
       scrollAgain();
     },
 
     // A locked tab comes back: the device may be logged in again meanwhile.
     async enterIfLoggedIn() {
+      if (this.ending) return;
       const before = loggedOutElsewhere;
       try {
         await api.listExercises();

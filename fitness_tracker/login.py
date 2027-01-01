@@ -371,6 +371,8 @@ def _set_cookie(response: Response, token: str, secure: bool) -> None:
 def renew_cookie(request: Request, response: Response) -> None:
     """After a visit that was stored: the browser keeps the cookie 90 days from
     now on. Not after logging out, which removes it."""
+    # An answer that is older than a change of the password can put the old,
+    # useless cookie back: the user then logs in again.
     session: Session | None = getattr(request.state, "session", None)
     if session and session.renew and "set-cookie" not in response.headers:
         token = request.cookies[COOKIE]
