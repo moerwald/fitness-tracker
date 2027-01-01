@@ -1,6 +1,6 @@
 # Plan 0007: Hosting
 
-- **Status:** Draft (changed to Tailscale, to be approved again)
+- **Status:** Approved
 - **Specification:** [0007-hosting.spec.md](../specs/0007-hosting.spec.md), written part by part
 - **Decision records:** [0003-hosting.adr.md](../adr/0003-hosting.adr.md), [0004-container-and-pipeline.adr.md](../adr/0004-container-and-pipeline.adr.md), [0008-tailscale.adr.md](../adr/0008-tailscale.adr.md)
 

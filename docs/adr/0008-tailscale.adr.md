@@ -1,6 +1,6 @@
 # ADR 0008: Private access through Tailscale
 
-- **Status:** Proposed (replaces ADR 0007 when accepted)
+- **Status:** Accepted
 - **Date:** 2027-01-01
 
 ## Context

@@ -1,6 +1,6 @@
 # Specification 0007: Hosting
 
-- **Status:** Draft (part 1 changed to Tailscale, to be approved again)
+- **Status:** Approved (part 1)
 - **Plan:** [0007-hosting.plan.md](../plans/0007-hosting.plan.md)
 
 Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude and approved by the user with this specification.

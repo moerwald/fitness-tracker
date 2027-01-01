@@ -1,6 +1,6 @@
 # ADR 0007: Traefik in front of the app
 
-- **Status:** Accepted
+- **Status:** Superseded by [0008](0008-tailscale.adr.md)
 - **Date:** 2027-01-01
 
 ## Context
