@@ -1,6 +1,6 @@
 # Plan 0010: Password and menu in the app
 
-- **Status:** Draft
+- **Status:** Approved
 - **Specification:** [0010-password-and-menu.spec.md](../specs/0010-password-and-menu.spec.md)
 
 ## Goal
