@@ -117,5 +117,7 @@ This adds to PROGRESS-1 and PROGRESS-2:
 - The same is true if the date of the value was changed on the other device.
 - **When** I was changing the value
 - **Then** my input is still in the form, and I can save it again now that I have seen the current value (Proposal)
+- **When** I was changing the value, and it was deleted on the other device
+- **Then** I see a message, and my input stays in the form as a new value (User)
 - **When** I repeat a change that is already saved, for example after a lost connection
 - **Then** there is no message about another device (Proposal)
