@@ -39,9 +39,11 @@ uv run python -m fitness_tracker.set_password                   # without Docker
 docker compose exec app python -m fitness_tracker.set_password  # with Docker, while the app runs
 ```
 
-It asks twice and shows nothing while you type. The password needs at least 12 characters. Changing it logs out all devices and ends a waiting time.
+It asks twice and shows nothing while you type. The password needs at least 12 characters. The command logs out all devices and ends a waiting time.
 
-A device stays logged in for 90 days after its last visit. After 5 wrong passwords in a row nobody can log in for a minute, and each further wrong one doubles the time, up to an hour. Devices that are logged in keep working.
+In the app you can change it under "Menü" → "Passwort ändern", with the old password. That logs out all other devices; the one you use stays logged in. A forgotten password can only be set with the command. "Abmelden" and "Überall abmelden" are under "Menü" too.
+
+A device stays logged in for 90 days after its last visit. After 5 wrong passwords in a row nobody can log in for a minute, and each further wrong one doubles the time, up to an hour. A wrong old password counts too. Devices that are logged in keep working.
 
 If you use another database file (`FITNESS_TRACKER_DB`), set the variable for the command too: the password is stored in that file.
 
@@ -49,7 +51,7 @@ For scripts, `--stdin` reads the password from the first line of standard input.
 
 ## A lost phone
 
-The app stays logged in on the phone, so the phone's own lock is the real protection. If you lose it, log out all devices: tap "Überall abmelden" on another device, or run the password command on the server. Make sure that you can reach the server without the phone, for example without a key or a code that only the phone has.
+The app stays logged in on the phone, so the phone's own lock is the real protection. If you lose it, log out all devices: tap "Menü" → "Überall abmelden" on another device, or run the password command on the server. Make sure that you can reach the server without the phone, for example without a key or a code that only the phone has.
 
 ## Data
 
