@@ -1,5 +1,6 @@
 // The component behind the whole page.
 
+import { createAccount } from './account.js';
 import * as api from './api.js';
 import { berlinDay, followDate, germanDate } from './dates.js';
 import { content, isStored, keepAsNew, MAX_SETS, newSet, rebase, toForm, toWorkout } from './form.js';
@@ -32,6 +33,7 @@ export function createTracker() {
     // Only for the type check: it adds nothing, Alpine provides these itself.
     .../** @type {AlpineMagics} */ ({}),
     ...createLogin(),
+    ...createAccount(),
     maxSets: MAX_SETS,
     tab: /** @type {'training' | 'progress'} */ ('training'),
     storing: false, // a workout is being saved or deleted

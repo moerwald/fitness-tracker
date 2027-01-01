@@ -28,6 +28,7 @@ import * as api from './api.js';
  *   reload: () => Promise<void>,
  *   notify: (message: string, failed?: boolean) => void,
  *   ignoreTaps: () => void,
+ *   closeDialogs: () => void,
  * }} Page
  */
 
@@ -118,8 +119,7 @@ export function createLogin() {
         this.passwordInput = '';
         self.$nextTick(() => self.$refs.password.focus());
       }
-      // A question that is open must not lie on top. Closing it answers no.
-      self.$refs.confirm.close();
+      self.closeDialogs();
     },
 
     startAgain() {

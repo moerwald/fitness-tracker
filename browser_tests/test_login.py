@@ -1,8 +1,8 @@
-"""Specification 0005: what the page does for the login. The server's part is in
-tests/test_login.py.
+"""Specifications 0005 and 0010: what the page does for the login and for
+changing the password. The server's part is in tests/test_login.py.
 
-Only the test of LOGIN-6 logs out all devices. The others log in for themselves,
-or only forget their own cookie.
+Only the tests of LOGIN-6 and LOGIN-16 log out all devices. The others log in for
+themselves, or only forget their own cookie.
 """
 
 import uuid
@@ -30,12 +30,18 @@ from ci.container import TEST_PASSPHRASE
 
 
 def password(page: Page) -> Locator:
-    return page.get_by_label("Passwort")
+    return page.get_by_label("Passwort", exact=True)
 
 
 def log_in(page: Page, entered: str = TEST_PASSPHRASE) -> None:
     password(page).fill(entered)
     button(page, "Anmelden").click()
+
+
+def from_menu(page: Page, action: str) -> None:
+    """Taps "Menü" and then one of what it shows (LOGIN-13)."""
+    button(page, "Menü").click()
+    button(page, action).click()
 
 
 def sets(page: Page) -> Locator:
@@ -114,7 +120,7 @@ def test_login_5_logging_out_asks_about_input_and_leaves_no_data(page: Page) -> 
     weight_input(page).fill("81,5")
     tab(page, "Training")
 
-    button(page, "Abmelden").click()
+    from_menu(page, "Abmelden")
     expect(dialog(page)).to_contain_text("verwerfen")
     answer(page, "Nein")
     open_weight(page)
@@ -124,13 +130,13 @@ def test_login_5_logging_out_asks_about_input_and_leaves_no_data(page: Page) -> 
 
     # A name for a new exercise, and a changed name.
     page.get_by_label("Neue Übung").fill("Rudern")
-    button(page, "Abmelden").click()
+    from_menu(page, "Abmelden")
     expect(dialog(page)).to_contain_text("verwerfen")
     answer(page, "Nein")
     page.get_by_label("Neue Übung").fill("")
     button(page, "Umbenennen").click()
     page.get_by_label("Neuer Name").fill(f"{name} eng")
-    button(page, "Abmelden").click()
+    from_menu(page, "Abmelden")
     expect(dialog(page)).to_contain_text("verwerfen")
     answer(page, "Nein")
     button(page, "Abbrechen").click()
@@ -138,14 +144,14 @@ def test_login_5_logging_out_asks_about_input_and_leaves_no_data(page: Page) -> 
     # Input in the workout. Without a connection it stays, and the page says so.
     sets(page).fill("47,5")
     page.route("**/api/logout", lambda route: route.abort())
-    button(page, "Abmelden").click()
+    from_menu(page, "Abmelden")
     answer(page, "Abmelden")
     expect(page.locator(".toast")).to_contain_text("Nicht abgemeldet.")
     expect(sets(page)).to_have_value("47,5")
     expect(password(page)).to_be_hidden()
     page.unroute("**/api/logout")
 
-    button(page, "Abmelden").click()
+    from_menu(page, "Abmelden")
     expect(dialog(page)).to_contain_text("verwerfen")
     answer(page, "Abmelden")
 
@@ -192,7 +198,7 @@ def test_login_5_and_7_other_tabs_hide_their_data_at_once(page: Page) -> None:
         expect(sets(other)).to_have_value("40")
     sets(typed).fill("47,5")
 
-    button(page, "Abmelden").click()
+    from_menu(page, "Abmelden")
 
     for other in (clean, typed):
         expect(password(other)).to_be_visible()
@@ -210,24 +216,30 @@ def test_login_5_and_7_other_tabs_hide_their_data_at_once(page: Page) -> None:
 
 def first_held(page: Page, held: list[Route]) -> Route:
     """The request that hold() keeps back, as soon as it has been sent."""
+    deadline = monotonic() + 10
     while not held:
+        assert monotonic() < deadline, "the request has not been sent"
         page.evaluate("1")  # lets Playwright handle what has arrived meanwhile
     return held[0]
 
 
 def watch(tab: Page) -> None:
     """From now on `window.shown` says whether the app has ever been shown, and
-    `window.told` waits for the news of another tab."""
+    `window.told` whether news of another tab has arrived."""
     tab.evaluate(
         """() => {
           const app = document.querySelector('[role=tab]');
           new MutationObserver(() => { window.shown ||= !app.closest('.hidden'); })
             .observe(document.body, { attributes: true, subtree: true });
-          window.told = new Promise((told) => {
-            new BroadcastChannel('login').onmessage = () => told(true);
-          });
+          new BroadcastChannel('login').onmessage = () => { window.told = true; };
         }"""
     )
+
+
+def wait_for_news(tab: Page) -> None:
+    """Fails after 10 seconds without any. Asks by the clock, not by frames, which
+    a tab in the background may not draw."""
+    tab.wait_for_function("window.told", polling=50, timeout=10_000)
 
 
 def own_login(page: Page) -> str:
@@ -256,8 +268,8 @@ def test_login_5_a_late_answer_does_not_show_a_tab_that_is_leaving(
     watch(other)
 
     with other.expect_response(page.url):
-        button(page, "Abmelden").click()
-    other.evaluate("window.told")
+        from_menu(page, "Abmelden")
+    wait_for_news(other)
     # A browser may have cancelled the request because the tab is leaving.
     with suppress(Error):
         late.fulfill(response=answered)
@@ -287,7 +299,7 @@ RETURN = "document.dispatchEvent(new Event('visibilitychange'))"
 
 def test_login_5_an_old_yes_does_not_open_a_tab_after_logging_out(page: Page) -> None:
     other = tab_with_input(page)
-    button(page, "Abmelden").click()
+    from_menu(page, "Abmelden")
     expect(password(other)).to_be_visible()
     log_in(page)
     expect(page.get_by_role("tab", name="Training")).to_be_visible()
@@ -297,8 +309,8 @@ def test_login_5_an_old_yes_does_not_open_a_tab_after_logging_out(page: Page) ->
     check = first_held(other, checking)
     answered = check.fetch()  # yes, logged in
 
-    button(page, "Abmelden").click()
-    other.evaluate("window.told")
+    from_menu(page, "Abmelden")
+    wait_for_news(other)
     check.fulfill(response=answered)
     # A second check is answered after the first one.
     with other.expect_response("**/api/exercises"):
@@ -314,7 +326,7 @@ def test_login_7_a_save_refused_after_another_tab_logged_in(page: Page) -> None:
     saving = hold(other, url, "POST")
     button(other, "Training speichern").click()
     save = first_held(other, saving)
-    button(page, "Abmelden").click()
+    from_menu(page, "Abmelden")
     expect(password(other)).to_be_visible()
     log_in(page)
     expect(page.get_by_role("tab", name="Training")).to_be_visible()
@@ -335,7 +347,7 @@ def test_login_6_with_an_ended_login_it_says_that_nothing_happened(app: Page) ->
     other_tab.goto(app.url)
     expect(other_tab.get_by_role("tab", name="Training")).to_be_visible()
     app.context.clear_cookies()
-    button(app, "Überall abmelden").click()
+    from_menu(app, "Überall abmelden")
     answer(app, "Abmelden")
 
     # This device is logged out: also its other tabs hide their data.
@@ -358,12 +370,12 @@ def test_login_6_logging_out_everywhere_is_confirmed_first(
     other_tab.goto(app.url)
     expect(other_tab.get_by_role("tab", name="Training")).to_be_visible()
     try:
-        button(app, "Überall abmelden").click()
+        from_menu(app, "Überall abmelden")
         expect(dialog(app)).to_contain_text("allen Geräten")
         answer(app, "Abbrechen")
         assert context.request.get("/api/exercises").ok
 
-        button(app, "Überall abmelden").click()
+        from_menu(app, "Überall abmelden")
         answer(app, "Abmelden")
 
         expect(password(app)).to_be_visible()
@@ -448,6 +460,263 @@ def test_login_7_a_refusal_that_arrives_after_the_new_login(app: Page) -> None:
         slow[0].fulfill(status=401, json=refusal)
     expect(password(app)).to_be_hidden()
     expect(chart(app)).to_be_visible()
+
+
+# Specification 0010
+
+
+def test_login_13_the_menu_is_at_the_top_of_every_view(app: Page) -> None:
+    select_new_exercise(app)
+    menu = button(app, "Menü")
+    title = app.get_by_role("heading", name="Fitness-Tracker")
+
+    def at_the_top() -> None:
+        button_box, title_box = menu.bounding_box(), title.bounding_box()
+        tabs_box = app.get_by_role("tablist").bounding_box()
+        assert button_box and title_box and tabs_box and app.viewport_size
+        assert button_box["x"] > title_box["x"] + title_box["width"] / 2
+        assert button_box["y"] + button_box["height"] <= tabs_box["y"]
+        # The title line is as high as the title: 8 px of margin follow it.
+        assert abs(title_box["y"] + title_box["height"] + 8 - tabs_box["y"]) < 1
+        # Logging out is only in the menu.
+        expect(app.get_by_role("button", name="abmelden")).to_have_count(0)
+
+    at_the_top()
+    tab(app, "Fortschritt")
+    expect(chart(app)).to_be_visible()
+    at_the_top()
+    open_weight(app)
+    at_the_top()
+
+    menu.press("Enter")  # with the keyboard
+    expect(dialog(app)).to_have_accessible_name("Menü")
+    expect(dialog(app).get_by_role("button")).to_have_text(
+        ["Passwort ändern", "Abmelden", "Überall abmelden", "Abbrechen"]
+    )
+    app.keyboard.press("Escape")
+    expect(dialog(app)).to_be_hidden()
+    expect(menu).to_be_focused()
+    from_menu(app, "Abbrechen")
+    expect(dialog(app)).to_be_hidden()
+    expect(menu).to_be_focused()
+
+    from_menu(app, "Passwort ändern")
+    expect(dialog(app)).to_have_accessible_name("Passwort ändern")
+    old = app.get_by_label("Altes Passwort")
+    expect(old).to_be_focused()
+    fields = dialog(app).locator("input:not([name=username])")
+    expect(fields).to_have_count(3)
+    for field, filled_in in zip(
+        fields.all(), ["current-password", "new-password", "new-password"], strict=True
+    ):
+        expect(field).to_have_attribute("type", "password")
+        expect(field).to_have_attribute("autocomplete", filled_in)
+        field.fill("etwas Geheimes")
+    app.keyboard.press("Escape")
+    expect(dialog(app)).to_be_hidden()
+    expect(menu).to_be_focused()
+    from_menu(app, "Passwort ändern")
+    for field in fields.all():
+        expect(field).to_have_value("")
+
+
+def kept(page: Page) -> Locator:
+    return page.get_by_text(
+        "Nicht gespeichert. Deine Eingaben sind nach dem Anmelden noch da."
+    )
+
+
+def test_login_14_and_15_the_login_page_says_what_is_kept_and_not_done(
+    app: Page,
+) -> None:
+    select_new_exercise(app)
+    said = app.locator(".toast")
+    not_done = "Die letzte Aktion wurde nicht ausgeführt."
+
+    # Nothing typed: only the action was not carried out.
+    app.context.clear_cookies()
+    button(app, "Löschen").click()
+    answer(app, "Löschen")
+    expect(password(app)).to_be_visible()
+    expect(kept(app)).to_be_hidden()
+    log_in(app)
+    expect(said).to_have_text(not_done)
+    expect(app.get_by_role("article")).to_have_count(1)
+
+    sets(app).fill("47,5")
+    app.context.clear_cookies()
+    button(app, "Training speichern").click()
+    expect(kept(app)).to_be_visible()
+    expect(password(app)).to_have_accessible_description(kept(app).inner_text())
+    line, field = kept(app).bounding_box(), password(app).bounding_box()
+    assert line and field and line["y"] < field["y"]
+    log_in(app)
+    expect(said).to_have_text(not_done)
+    expect(sets(app)).to_have_value("47,5")
+
+
+def test_login_14_also_when_another_tab_has_logged_out(page: Page) -> None:
+    other = tab_with_input(page)
+
+    from_menu(page, "Abmelden")
+
+    expect(kept(other)).to_be_visible()
+    expect(password(page)).to_be_visible()
+    expect(kept(page)).to_be_hidden()
+
+
+NEW_PASSPHRASE = "also only for the test app"
+MAYBE = "Keine Antwort vom Server. Das Passwort ist vielleicht schon geändert."
+
+
+def change(page: Page, old: str, new: str, again: str | None = None) -> None:
+    page.get_by_label("Altes Passwort").fill(old)
+    page.get_by_label("Neues Passwort", exact=True).fill(new)
+    page.get_by_label("Neues Passwort wiederholen").fill(again or new)
+    button(page, "Speichern").click()
+
+
+def restore_passphrase(page: Page, base_url: str) -> None:
+    """The other tests need it, also when this one fails half way."""
+    browser = page.context.browser
+    assert browser
+    context = browser.new_context(base_url=base_url)
+    entered = {"password": NEW_PASSPHRASE}
+    if context.request.post("/api/login", data=entered).ok:
+        body = {"old_password": NEW_PASSPHRASE, "new_password": TEST_PASSPHRASE}
+        assert context.request.post("/api/password", data=body).ok
+    context.close()
+
+
+def test_login_16_and_18_the_password_is_changed_also_when_an_answer_is_lost(
+    page: Page, base_url: str, stored_session: list[Cookie]
+) -> None:
+    own_login(page)
+    browser = page.context.browser
+    assert browser
+    elsewhere = browser.new_context(base_url=base_url)
+    assert elsewhere.request.post("/api/login", data={"password": TEST_PASSPHRASE}).ok
+    said = dialog(page).get_by_role("alert")
+
+    def lose_the_answer(route: Route) -> None:
+        route.fetch()  # the server carries it out
+        route.abort()
+
+    try:
+        from_menu(page, "Passwort ändern")
+        change(page, TEST_PASSPHRASE, NEW_PASSPHRASE, "ein anderes Passwort")
+        expect(said).to_have_text("Die beiden neuen Passwörter sind verschieden.")
+        change(page, TEST_PASSPHRASE, "zu kurz")
+        expect(said).to_contain_text("mindestens 12 Zeichen")
+        change(page, "falsches Passwort", NEW_PASSPHRASE)
+        expect(said).to_have_text("Das alte Passwort ist falsch.")
+        expect(password(page)).to_be_hidden()
+
+        page.route("**/api/password", lose_the_answer, times=1)
+        change(page, TEST_PASSPHRASE, NEW_PASSPHRASE)
+        expect(said).to_have_text(MAYBE)
+        assert elsewhere.request.get("/api/exercises").status == 401
+        button(page, "Speichern").click()  # again, with what is still typed in
+        expect(page.locator(".toast")).to_have_text("Passwort geändert.")
+        expect(dialog(page)).to_be_hidden()
+        expect(button(page, "Menü")).to_be_focused()
+        page.reload()  # this device is still logged in
+        expect(page.get_by_role("tab", name="Training")).to_be_visible()
+    finally:
+        restore_passphrase(page, base_url)
+        stored_session.clear()
+        elsewhere.close()
+
+
+def test_login_17_and_18_a_change_that_has_to_wait_or_gets_no_answer(
+    app: Page,
+) -> None:
+    select_new_exercise(app)
+    url = "**/api/password"
+    said = dialog(app).get_by_role("alert")
+    wait = "Zu viele falsche Passwörter. Bitte noch 1 Minute warten."
+    # Not a real waiting time: it would lock out the other tests.
+    app.route(url, lambda route: route.fulfill(status=429, json={"message": wait}))
+    from_menu(app, "Passwort ändern")
+    change(app, TEST_PASSPHRASE, NEW_PASSPHRASE)
+    expect(said).to_have_text(wait)
+    expect(password(app)).to_be_hidden()
+
+    app.unroute(url)
+    app.route(url, lambda route: route.abort())
+    button(app, "Speichern").click()
+    expect(said).to_have_text(MAYBE)
+
+    # Refused for an ended login, it has not been carried out (LOGIN-15).
+    app.unroute(url)
+    app.keyboard.press("Escape")
+    app.context.clear_cookies()
+    from_menu(app, "Passwort ändern")
+    expect(app.get_by_label("Altes Passwort")).to_have_value("")
+    change(app, TEST_PASSPHRASE, NEW_PASSPHRASE)
+    expect(password(app)).to_be_visible()
+    expect(dialog(app)).to_be_hidden()
+    expect(kept(app)).to_be_hidden()  # typed passwords are no unsaved input
+    log_in(app)
+    expect(app.locator(".toast")).to_have_text(
+        "Die letzte Aktion wurde nicht ausgeführt."
+    )
+
+
+def start_a_change(page: Page) -> Route:
+    """Saves a new password, and keeps the request back. The tests answer it
+    themselves, so the password of the test app stays."""
+    held = hold(page, "**/api/password", "POST")
+    from_menu(page, "Passwort ändern")
+    change(page, TEST_PASSPHRASE, NEW_PASSPHRASE)
+    return first_held(page, held)
+
+
+def test_login_16_and_18_the_window_is_closed_while_the_change_runs(app: Page) -> None:
+    said = app.locator(".toast")
+
+    request = start_a_change(app)
+    app.keyboard.press("Escape")
+    expect(dialog(app)).to_be_hidden()
+    # It cannot be opened again: the answer would find a window that is not its own.
+    button(app, "Menü").click()
+    expect(button(app, "Passwort ändern")).to_be_disabled()
+    button(app, "Abbrechen").click()
+    request.fulfill(status=204)
+    expect(said).to_have_text("Passwort geändert.")
+    expect(dialog(app)).to_be_hidden()
+
+    request = start_a_change(app)  # the fields are empty again, and can be saved
+    app.keyboard.press("Escape")
+    request.abort()
+    expect(said).to_have_text(MAYBE)
+
+
+def test_login_5_and_16_logging_out_in_another_tab_during_a_change(
+    page: Page,
+) -> None:
+    own_login(page)
+    other = page.context.new_page()
+    other.goto(page.url)
+    expect(other.get_by_role("tab", name="Training")).to_be_visible()
+    sets(page).fill("47,5")  # so this tab is locked, and not loaded anew
+    request = start_a_change(page)
+
+    from_menu(other, "Abmelden")
+    expect(password(page)).to_be_visible()
+    expect(dialog(page)).to_be_hidden()
+    watch(page)
+    # Changed by the server before it logged out.
+    with page.expect_event("requestfinished"):
+        request.fulfill(status=204)
+    page.evaluate("fetch('/api/exercises').then((answer) => answer.text())")
+
+    assert not page.evaluate("window.shown")
+    for tab_of_it in (page, other):
+        expect(password(tab_of_it)).to_be_visible()
+        expect(tab_of_it.get_by_role("tab")).to_have_count(0)
+    log_in(page)
+    expect(sets(page)).to_have_value("47,5")
 
 
 def test_login_9_the_page_says_that_a_password_must_be_set(page: Page) -> None:

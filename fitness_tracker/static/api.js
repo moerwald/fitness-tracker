@@ -50,6 +50,7 @@ import { setServerTime } from './dates.js';
  * @property {number} [status]
  * @property {boolean} [password_missing] No password is set on the server yet.
  * @property {boolean} [offline] The request got no answer.
+ * @property {boolean} [unreadable] The answer is not one of the app.
  * @property {Exercise} [existing] The exercise that already has the name.
  * @property {number} [id] The workout that the form has already created.
  * @property {Workout} [workout] What is stored now instead of the shown workout.
@@ -106,7 +107,7 @@ async function api(method, url, body) {
   try {
     data = await response.json();
   } catch {
-    throw { message: 'Unerwartete Antwort vom Server.' };
+    throw { message: 'Unerwartete Antwort vom Server.', unreadable: true };
   }
   if (response.status === 401 && url !== LOGIN) {
     // Sent before the last login, and refused, so nothing is stored: once more.
@@ -125,6 +126,14 @@ export async function logIn(password) {
   await api('POST', LOGIN, { password });
   noteLogin();
 }
+
+/**
+ * @param {string} oldPassword
+ * @param {string} newPassword
+ * @returns {Promise<null>}
+ */
+export const changePassword = (oldPassword, newPassword) =>
+  api('POST', '/api/password', { old_password: oldPassword, new_password: newPassword });
 
 /** @returns {Promise<null>} */
 export const logOut = () => api('POST', '/api/logout');

@@ -39,7 +39,12 @@ def create(page: Page, *workouts: tuple[int, float]) -> str:
 def tab(page: Page, name: str) -> None:
     page.get_by_role("tab", name=name).click()
     # The other panel is hidden a moment later, with a select of the same name.
-    expect(page.get_by_role("tabpanel")).to_have_accessible_name(name)
+    # Each by its id: while both show, Playwright tries again.
+    shown, hidden = "training", "progress"
+    if name == "Fortschritt":
+        shown, hidden = hidden, shown
+    expect(page.locator(f"#panel-{shown}")).to_be_visible()
+    expect(page.locator(f"#panel-{hidden}")).to_be_hidden()
 
 
 def exercise_select(page: Page) -> Locator:
@@ -143,7 +148,7 @@ def test_progress_2_unsaved_input_stays_and_is_protected(app: Page) -> None:
     tab(app, "Fortschritt")
     expect(app.get_by_role("dialog")).to_be_hidden()
     exercise_select(app).select_option(label=other)
-    app.get_by_role("dialog").get_by_role("button", name="Nein").click()
+    app.get_by_role("dialog").get_by_role("button", name="Nein").press("Enter")
     expect(exercise_select(app).locator("option:checked")).to_have_text(name)
 
     tab(app, "Training")
@@ -322,7 +327,7 @@ def test_progress_11_chart_waits_for_a_save_and_a_delete(app: Page) -> None:
     tab(app, "Training")
     deleting = hold(app, "**/api/workouts/*", "DELETE")
     app.get_by_role("article").first.get_by_role("button", name="Löschen").click()
-    app.get_by_role("dialog").get_by_role("button", name="Löschen").click()
+    app.get_by_role("dialog").get_by_role("button", name="Löschen").press("Enter")
     tab(app, "Fortschritt")  # while it is being deleted
     expect(app.get_by_text("Lädt …")).to_be_visible()
     deleting[0].continue_()

@@ -114,12 +114,12 @@ def test_training_14_deleting_an_exercise_asks_first(app: Page) -> None:
 
     app.get_by_role("button", name="Übung löschen").click()
     expect(dialog).to_contain_text(name)
-    dialog.get_by_role("button", name="Abbrechen").click()
+    dialog.get_by_role("button", name="Abbrechen").press("Enter")
     expect(dialog).to_be_hidden()
     expect(app.get_by_role("article")).to_have_count(1)
 
     app.get_by_role("button", name="Übung löschen").click()
-    dialog.get_by_role("button", name="Löschen").click()
+    dialog.get_by_role("button", name="Löschen").press("Enter")
     expect(option(app, name)).to_have_count(0)
 
     app.reload()  # gone in the server, not only in the page
@@ -249,7 +249,7 @@ def test_device_1_changed_elsewhere_while_changing_it_here(app: Page) -> None:
     change_elsewhere(app, name, 65, note="schwer", date=day)
     # The history is loaded again, but the form was opened with 40 kg.
     app.get_by_role("article").last.get_by_role("button", name="Löschen").click()
-    app.get_by_role("dialog").get_by_role("button", name="Löschen").click()
+    app.get_by_role("dialog").get_by_role("button", name="Löschen").press("Enter")
     history = app.get_by_role("article")
     expect(history).to_contain_text(shows("65"))
     save = button(app, "Änderung speichern")
@@ -301,7 +301,7 @@ def test_device_2_changed_elsewhere_before_deleting_it_here(app: Page) -> None:
     dialog = app.get_by_role("dialog")
 
     history.get_by_role("button", name="Löschen").click()
-    dialog.get_by_role("button", name="Löschen").click()
+    dialog.get_by_role("button", name="Löschen").press("Enter")
 
     expect(app.get_by_text("nicht gelöscht")).to_be_visible()
     expect(history).to_contain_text(shows("65"))
@@ -310,7 +310,7 @@ def test_device_2_changed_elsewhere_before_deleting_it_here(app: Page) -> None:
     history.get_by_role("button", name="Ändern").click()
     expect(app.get_by_label("Gewicht (kg)")).to_have_value("65")
     history.get_by_role("button", name="Löschen").click()
-    dialog.get_by_role("button", name="Löschen").click()
+    dialog.get_by_role("button", name="Löschen").press("Enter")
     expect(history).to_have_count(0)
 
     # Refused, and gone before the reload: the typed input is said to stay.
@@ -319,7 +319,7 @@ def test_device_2_changed_elsewhere_before_deleting_it_here(app: Page) -> None:
     change_elsewhere(app, name, 65)
     delete_after_the_refusal(app, name)
     history.get_by_role("button", name="Löschen").click()
-    dialog.get_by_role("button", name="Löschen").click()
+    dialog.get_by_role("button", name="Löschen").press("Enter")
     expect(app.get_by_text("Die Eingaben bleiben als neues Training")).to_be_visible()
 
 
@@ -455,6 +455,6 @@ def test_device_4_own_change_after_a_lost_answer_is_no_other_device(app: Page) -
 
     save_without_an_answer(app, "55")  # the history still shows 65 kg
     history.get_by_role("button", name="Löschen").click()
-    app.get_by_role("dialog").get_by_role("button", name="Löschen").click()
+    app.get_by_role("dialog").get_by_role("button", name="Löschen").press("Enter")
     expect(app.get_by_text("Training gelöscht.")).to_be_visible()
     assert stored(app, name) == []
