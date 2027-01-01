@@ -465,7 +465,12 @@ def test_host_16_the_app_has_the_data_of_the_backup(
         exercise = add_exercise(client)
         assert log(client, exercise, note="aus der Sicherung").status_code == 201
         wanted = history(client, exercise)
-    data = database_file.snapshot(source)
+        data = database_file.snapshot(source)
+
+        # Also a device that was logged in when the backup was made.
+        database_file.replace(source, data)
+
+        assert client.get("/api/exercises").status_code == 401
     target = tmp_path / "target.db"
     with logged_in(target, clock, OTHER_PHRASE) as client:
         add_exercise(client, "Rudern")

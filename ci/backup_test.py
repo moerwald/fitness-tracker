@@ -422,6 +422,7 @@ def check_backup(backup: Backup, app: App) -> None:
     for readable in (b"SQLite format", b"Latzug", b"scrypt$"):
         check(readable not in stored, "the storage can read the backup")
     check(server().get(monthly) == stored, "the monthly backup differs")
+    time.sleep(1)  # a name has the time to the second
     code, output = backup.command(app, "now", "--docker")
     check(code == 0, output)
     check(len(server().versions(DAILY, "")) == 2, "a second backup of the day")

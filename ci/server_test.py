@@ -1115,6 +1115,9 @@ class Backup(Server):
             "systemctl enable --now fitness-tracker-nightly.timer", self.calls()
         )
         self.assertIn("systemctl daemon-reload", self.calls())
+        # The program that encrypts (HOST-13) is installed.
+        installed = " ".join(self.calls("apt-get install")).split()
+        self.assertIn("age", installed)
         self.assertIn(f"ExecStart={REPO}/server/nightly.sh", SERVICE.read_text())
         # systemd itself reads the files.
         verify = run("systemd-analyze", "verify", str(SERVICE), str(TIMER))
