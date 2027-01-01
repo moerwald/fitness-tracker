@@ -5,7 +5,7 @@ day for all tests, so each test starts without any.
 """
 
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -90,15 +90,28 @@ def answer(page: Page, name: str) -> None:
     dialog(page).get_by_role("button", name=name, exact=True).press("Enter")
 
 
-def open_with_a_clock_to_stop(page: Page) -> None:
-    page.clock.install()
-    page.reload()
-    open_weight(page)
+def keep_what_appears_new(page: Page) -> None:
+    """Holds back the page's 400 ms timer, and no other, so that what appears stays new.
+
+    Not page.clock: it also replaces requestAnimationFrame, which Alpine needs to hide
+    a panel.
+    """
+    page.evaluate(
+        """() => {
+            const schedule = window.setTimeout.bind(window);
+            window.heldTimers = 0;
+            window.setTimeout = (run, delay, ...args) => {
+                if (delay !== 400) return schedule(run, delay, ...args);
+                window.heldTimers += 1;
+                return 0;
+            };
+        }"""
+    )
 
 
-def stop_time(page: Page) -> None:
-    """From now on, what has just appeared stays new: no timer of the page runs."""
-    page.clock.pause_at(datetime.now() + timedelta(seconds=30))
+def held_timers(page: Page) -> int:
+    count: int = page.evaluate("window.heldTimers")
+    return count
 
 
 def tap_at_once(page: Page, target: Locator) -> None:
@@ -244,12 +257,13 @@ def test_weight_4_question_before_a_value_is_replaced(app: Page) -> None:
 
 def test_weight_4_early_tap_replaces_nothing(app: Page) -> None:
     store(app, 82.4)
-    open_with_a_clock_to_stop(app)
+    open_weight(app)
     weight_input(app).fill("81,9")
-    stop_time(app)
+    keep_what_appears_new(app)
     button(app, "Speichern").click()
     replace = dialog(app).get_by_role("button", name="Ersetzen")
     expect(replace).to_be_visible()
+    assert held_timers(app) == 1
 
     tap_at_once(app, replace)
 
@@ -439,7 +453,7 @@ def test_weight_13_deleted_elsewhere_while_changing_it_here(app: Page) -> None:
 
 def test_weight_13_double_tap_saves_over_nothing_unread(app: Page) -> None:
     store(app, 82.4)
-    open_with_a_clock_to_stop(app)
+    open_weight(app)
     history(app).first.get_by_role("button", name="Ändern").click()
     weight_input(app).fill("81")
     change_elsewhere(app, 80)
@@ -447,11 +461,13 @@ def test_weight_13_double_tap_saves_over_nothing_unread(app: Page) -> None:
     message = app.locator("#weight-form").get_by_role("alert")
     save.click()
     expect(message).to_contain_text("80 kg")
+    expect(save).to_be_enabled()  # the first message has been there long enough
     change_elsewhere(app, 79)  # once more, while the first message is read
-    stop_time(app)
+    keep_what_appears_new(app)
 
     tap_at_once(app, save)
     expect(message).to_contain_text("79 kg")
+    assert held_timers(app) == 1
     tap_at_once(app, save)  # the second tap of a double tap
 
     expect(message).to_contain_text("79 kg")
