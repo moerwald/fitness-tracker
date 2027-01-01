@@ -14,7 +14,7 @@ I open the app on my phone at the gym over HTTPS, and nobody else can reach it. 
 - **Access:** only my own devices reach the server, through the private network of Tailscale. The app is not public, and no domain is needed.
 - **Updates:** the server looks for a new version every night and installs it. GitHub gets no access to the server.
 - **A bad update:** the server goes back to the old version and the old data by itself.
-- **Backups:** encrypted, every night, in the storage of another provider. Kept: one for each of the last 30 days and one for each of the last 12 months.
+- **Backups:** encrypted, every night, in the storage of another provider: Backblaze B2, region EU. Kept: one for each of the last 30 days and one for each of the last 12 months.
 - **Messages:** by e-mail, through a free service that waits for an OK from the server every night. It gets no data of the app.
 - I know Linux and SSH, so short instructions with the commands are enough.
 
@@ -63,10 +63,6 @@ Keys and passwords stay with the user and on the server. They are never in the r
 ## Costs (to be checked before ordering)
 
 Server about 6 to 7 euros per month without tax, storage less than 1 euro per month, Tailscale and the e-mail service free for personal use.
-
-## Open points for the specification of the backup
-
-- Which storage in the EU, and how to prevent that somebody who has broken into the server can also delete the backups.
 
 ## Not in scope
 
