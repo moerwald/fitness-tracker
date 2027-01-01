@@ -75,7 +75,9 @@ export function createTracker() {
     /** @returns {boolean} */
     get dirty() {
       const { form } = this;
-      return form !== null && (content(form) !== form.filled || form.date !== form.filledDate);
+      // A change without an answer may not be stored: it is not given up.
+      return form !== null && (content(form) !== form.filled || form.date !== form.filledDate
+        || form.unanswered.length > 0);
     },
 
     // Counted like in the server: characters, not UTF-16 units.
@@ -482,7 +484,8 @@ export function createTracker() {
       const question = `Das Training vom ${this.germanDate(workout.date)} endgültig löschen?`;
       if (!await this.ask(question, 'Löschen', 'Abbrechen')) return;
       this.run(async () => {
-        const unanswered = this.form?.id === workout.id ? this.form.unanswered : [];
+        const edited = this.form?.id === workout.id ? this.form : null;
+        const unanswered = edited?.unanswered ?? [];
         try {
           await this.store(() => this.overOwnChange(unanswered, workout,
             (shown) => api.deleteWorkout(workout.id, shown)));
@@ -491,7 +494,7 @@ export function createTracker() {
           if (/** @type {ApiError} */ (thrown).workout) {
             await this.reload();
             if (this.loaded && !this.workouts.some(({ id }) => id === workout.id)) {
-              this.notify(GONE, true);
+              this.notify(edited && this.form === edited ? GONE_INPUT_KEPT : GONE, true);
               return;
             }
           }

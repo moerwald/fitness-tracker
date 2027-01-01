@@ -228,6 +228,17 @@ def delete_elsewhere(page: Page, name: str) -> None:
     assert page.request.delete(f"/api/workouts/{seen['id']}", data=body).ok
 
 
+def delete_after_the_refusal(page: Page, name: str) -> None:
+    """Deleted elsewhere between the refusal and the reload of the history."""
+
+    def delete(route: Route) -> None:
+        refusal = route.fetch()
+        delete_elsewhere(page, name)
+        route.fulfill(response=refusal)
+
+    page.route("**/api/workouts/*", delete)
+
+
 def test_device_1_changed_elsewhere_while_changing_it_here(app: Page) -> None:
     name = open_newest(app, (1, 40), (2, 30))
     no_reading_time(app)  # until the double tap below
@@ -302,6 +313,15 @@ def test_device_2_changed_elsewhere_before_deleting_it_here(app: Page) -> None:
     dialog.get_by_role("button", name="Löschen").click()
     expect(history).to_have_count(0)
 
+    # Refused, and gone before the reload: the typed input is said to stay.
+    name = open_newest(app, (1, 40))
+    app.get_by_label("Gewicht (kg)").fill("45")
+    change_elsewhere(app, name, 65)
+    delete_after_the_refusal(app, name)
+    history.get_by_role("button", name="Löschen").click()
+    dialog.get_by_role("button", name="Löschen").click()
+    expect(app.get_by_text("Die Eingaben bleiben als neues Training")).to_be_visible()
+
 
 def test_device_1_and_3_refusal_without_the_current_workout(app: Page) -> None:
     name = open_newest(app, (1, 40))
@@ -329,12 +349,7 @@ def test_device_1_and_3_refusal_without_the_current_workout(app: Page) -> None:
     weight.fill("50")
     change_elsewhere(app, name, 70)
 
-    def delete_after_the_refusal(route: Route) -> None:
-        refusal = route.fetch()
-        delete_elsewhere(app, name)
-        route.fulfill(response=refusal)
-
-    app.route("**/api/workouts/*", delete_after_the_refusal)
+    delete_after_the_refusal(app, name)
     save.click()
     expect(app.get_by_text("Dieses Training gibt es nicht mehr")).to_be_visible()
     expect(app.get_by_role("heading", name="Neues Training")).to_be_visible()
@@ -412,22 +427,31 @@ def test_device_4_own_change_after_a_lost_answer_is_no_other_device(app: Page) -
 
     note = app.get_by_label("Notiz (optional)")
     note.fill("neu")
-    save_without_an_answer(app, "45")
+    save_without_an_answer(app, "40")
     note.fill("")  # as it was before, but not as it is stored
+    # All of the form is as shown, but it is not filled again: that would forget
+    # what was sent.
+    history.get_by_role("button", name="Ändern").click()
     save.click()
     expect(app.get_by_text("Änderung gespeichert.")).to_be_visible()
-    assert weights(app, name) == [[45]]
+    assert weights(app, name) == [[40]]
     assert stored(app, name)[0]["note"] == ""
 
     history.get_by_role("button", name="Ändern").click()
     save_without_an_answer(app, "50")
-    weight.fill("45")  # changed back, which is a change of the stored 50 kg
+    weight.fill("40")  # changed back, which is a change of the stored 50 kg
     change_elsewhere(app, name, 65)  # now another device has changed it
     save.click()
     expect(form_message(app)).to_contain_text("inzwischen geändert")
     expect(history).to_contain_text(shows("65"))
-    expect(weight).to_have_value("45")
+    expect(weight).to_have_value("40")
     assert weights(app, name) == [[65]]
+
+    # 65 kg have been shown now, so what was sent before excuses nothing.
+    change_elsewhere(app, name, 50)
+    save.click()
+    expect(history).to_contain_text(shows("50"))
+    assert weights(app, name) == [[50]]
 
     save_without_an_answer(app, "55")  # the history still shows 65 kg
     history.get_by_role("button", name="Löschen").click()
