@@ -13,6 +13,7 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **When** I change the workout on this page and save
 - **Then** nothing is changed, I see a message, and the history shows 40, 50 and 65 kg
 - **Then** my input is still in the form, and I can save it again now that the history shows the current workout
+- The date, the note and the list of sets take the current value if I did not change them. (User)
 - The same is true if the date or the note was changed on the other device.
 
 ### DEVICE-2: Delete a workout that was changed on another device (Proposal)
