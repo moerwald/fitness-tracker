@@ -173,11 +173,16 @@ def put_into_app(data: bytes, docker: bool) -> None:
 # Encryption.
 
 
-def _age(*args: str, stdin: bytes) -> subprocess.CompletedProcess[bytes]:
+def _age_program() -> str:
     program = shutil.which("age")
     if not program:
         raise BackupError("The program 'age' is not installed (README, Backup).")
-    return subprocess.run([program, *args], input=stdin, capture_output=True)
+    return program
+
+
+def _age(*args: str, stdin: bytes) -> subprocess.CompletedProcess[bytes]:
+    command = [_age_program(), *args]
+    return subprocess.run(command, input=stdin, capture_output=True)
 
 
 def encrypt(data: bytes, public_key: str) -> bytes:
@@ -374,6 +379,7 @@ def list_backups() -> None:
 
 
 def restore(docker: bool) -> None:
+    _age_program()  # before anything is typed
     config = load_config() or ask_storage()
     storage = config.storage()
     found = stored(config, storage)
