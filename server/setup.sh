@@ -333,7 +333,7 @@ END
   fi
   echo "A first backup as a test:"
   if "$REPO/server/backup.sh" now; then
-    BACKUP=done
+    BACKUP="done"
   else
     BACKUP=failed
   fi
