@@ -221,13 +221,10 @@ def _content(workout: Workout | WorkoutIn) -> Content:
     return workout.date, workout.note, cast(list[tuple[float, int]], sets)
 
 
-def _require_shown(current: Workout, shown: Content) -> None:
+def _require_shown(current: Workout, shown: Content, refused: str) -> None:
     """Refuses to touch a workout that the user has not seen (DEVICE-1, 2)."""
     if _content(current) != shown:
-        message = (
-            "Dieses Training wurde inzwischen geändert. Es wurde nichts verändert."
-            " Der Verlauf zeigt den aktuellen Stand."
-        )
+        message = f"Dieses Training wurde inzwischen geändert. {refused}"
         raise ApiError(OutdatedError(message=message, workout=current), 409)
 
 
@@ -315,7 +312,7 @@ def change_workout(
         current = _stored(conn, workout_id)  # it can have changed meanwhile
         if _content(current) == _content(new):
             return Saved(id=workout_id)  # saved already, as after a lost answer
-        _require_shown(current, new.shown)
+        _require_shown(current, new.shown, "Deine Änderung wurde nicht gespeichert.")
         conn.execute(
             "UPDATE workout SET day = ?, note = ? WHERE id = ?",
             (new.date, new.note, workout_id),
@@ -331,5 +328,5 @@ def delete_workout(workout_id: Id, body: dict[Any, Any], database: Database) -> 
         _stored(conn, workout_id)
         shown = read(ShownIn, body).shown
         conn.execute("BEGIN IMMEDIATE")
-        _require_shown(_stored(conn, workout_id), shown)
+        _require_shown(_stored(conn, workout_id), shown, "Es wurde nicht gelöscht.")
         conn.execute("DELETE FROM workout WHERE id = ?", (workout_id,))

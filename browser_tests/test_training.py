@@ -183,23 +183,54 @@ def open_newest(page: Page, *workouts: tuple[int, float]) -> str:
     return name
 
 
-def lose_the_first_answer(page: Page) -> None:
-    """The first new workout is saved, but the page gets no answer."""
+def no_reading_time(page: Page) -> None:
+    """The page accepts taps at once, for tests that are not about double taps.
+
+    Waiting the 400 ms after each refusal would make these tests slow.
+    """
+    page.evaluate(
+        """() => {
+            const schedule = window.setTimeout.bind(window);
+            window.setTimeout = (run, delay, ...args) =>
+                schedule(run, delay === 400 ? 0 : delay, ...args);
+        }"""
+    )
+
+
+def lose_the_first_answer(
+    page: Page, method: str = "POST", url: str = "**/workouts"
+) -> None:
+    """The first such request is done, but the page gets no answer."""
     lost: list[bool] = []
 
     def lose(route: Route) -> None:
-        if route.request.method == "POST" and not lost:
+        if route.request.method == method and not lost:
             lost.append(True)
             route.fetch()
             route.abort()
         else:
             route.continue_()
 
-    page.route("**/workouts", lose)
+    page.route(url, lose)
+
+
+def save_without_an_answer(page: Page, weight: str) -> None:
+    """A change that is stored, though the page does not learn it."""
+    lose_the_first_answer(page, "PUT", "**/api/workouts/*")
+    page.get_by_label("Gewicht (kg)").fill(weight)
+    button(page, "Änderung speichern").click()
+    expect(form_message(page)).to_contain_text("Keine Verbindung")
+
+
+def delete_elsewhere(page: Page, name: str) -> None:
+    seen = stored(page, name)[0]
+    body = {"shown": seen}
+    assert page.request.delete(f"/api/workouts/{seen['id']}", data=body).ok
 
 
 def test_device_1_changed_elsewhere_while_changing_it_here(app: Page) -> None:
     name = open_newest(app, (1, 40), (2, 30))
+    no_reading_time(app)  # until the double tap below
     weight = app.get_by_label("Gewicht (kg)")
     weight.fill("45")
     change_elsewhere(app, name, 65)
@@ -210,39 +241,83 @@ def test_device_1_changed_elsewhere_while_changing_it_here(app: Page) -> None:
     expect(history).to_contain_text(shows("65"))
     save = button(app, "Änderung speichern")
     expect(save).to_be_enabled()
+    save.click()
+    expect(form_message(app)).to_contain_text("nicht gespeichert")
+    expect(save).to_be_enabled()  # the first message has been there long enough
+    change_elsewhere(app, name, 70)  # once more: this refusal has to show it
     keep_what_appears_new(app)
 
     tap_at_once(app, save)
-    expect(form_message(app)).to_contain_text("inzwischen geändert")
+    expect(history).to_contain_text(shows("70"))
     expect(save).to_have_attribute("aria-disabled", "true")
     assert held_timers(app) == 1
     tap_at_once(app, save)  # the second tap of a double tap
 
     expect(weight).to_have_value("45")
-    expect(history).to_contain_text(shows("65"))
-    assert weights(app, name) == [[65]]
+    assert weights(app, name) == [[70]]
     save.press("Enter")  # saved again, now that the current workout is shown
     expect(history).to_contain_text(shows("45"))
     assert weights(app, name) == [[45]]
 
 
 def test_device_2_changed_elsewhere_before_deleting_it_here(app: Page) -> None:
-    name = create(app, (1, 40))
-    exercise_select(app).select_option(label=name)
+    name = open_newest(app, (1, 40))
+    no_reading_time(app)
     history = app.get_by_role("article")
-    expect(history).to_contain_text(shows("40"))
     change_elsewhere(app, name, 65)
     dialog = app.get_by_role("dialog")
 
     history.get_by_role("button", name="Löschen").click()
     dialog.get_by_role("button", name="Löschen").click()
 
-    expect(app.get_by_text("inzwischen geändert")).to_be_visible()
+    expect(app.get_by_text("nicht gelöscht")).to_be_visible()
     expect(history).to_contain_text(shows("65"))
     assert weights(app, name) == [[65]]
+    # The form was not typed in, so opening it again shows what is there now.
+    history.get_by_role("button", name="Ändern").click()
+    expect(app.get_by_label("Gewicht (kg)")).to_have_value("65")
     history.get_by_role("button", name="Löschen").click()
     dialog.get_by_role("button", name="Löschen").click()
     expect(history).to_have_count(0)
+
+
+def test_device_1_and_3_refusal_without_the_current_workout(app: Page) -> None:
+    name = open_newest(app, (1, 40))
+    no_reading_time(app)
+    weight = app.get_by_label("Gewicht (kg)")
+    weight.fill("45")
+    change_elsewhere(app, name, 65)
+    app.route("**/api/exercises", lambda route: route.abort())  # no reload
+    save = button(app, "Änderung speichern")
+    history = app.get_by_role("article")
+
+    for _ in range(2):  # refused again: 65 kg has not been shown
+        save.click()
+        expect(form_message(app)).to_contain_text("nicht gespeichert")
+        expect(save).to_be_enabled()
+    assert weights(app, name) == [[65]]
+    app.unroute("**/api/exercises")
+    save.click()
+    expect(history).to_contain_text(shows("65"))
+    save.click()
+    expect(history).to_contain_text(shows("45"))
+
+    # Deleted between the refusal and the reload: only that is said.
+    history.get_by_role("button", name="Ändern").click()
+    weight.fill("50")
+    change_elsewhere(app, name, 70)
+
+    def delete_after_the_refusal(route: Route) -> None:
+        refusal = route.fetch()
+        delete_elsewhere(app, name)
+        route.fulfill(response=refusal)
+
+    app.route("**/api/workouts/*", delete_after_the_refusal)
+    save.click()
+    expect(app.get_by_text("Dieses Training gibt es nicht mehr")).to_be_visible()
+    expect(app.get_by_role("heading", name="Neues Training")).to_be_visible()
+    expect(app.get_by_text("nicht gespeichert")).to_be_hidden()
+    expect(weight).to_have_value("50")
 
 
 def test_device_3_deleted_elsewhere_while_changing_it_here(app: Page) -> None:
@@ -250,9 +325,7 @@ def test_device_3_deleted_elsewhere_while_changing_it_here(app: Page) -> None:
     name = open_newest(app, (1, 40))
     weight = app.get_by_label("Gewicht (kg)")
     weight.fill("45")
-    seen = stored(app, name)[0]
-    deleted = app.request.delete(f"/api/workouts/{seen['id']}", data={"shown": seen})
-    assert deleted.ok
+    delete_elsewhere(app, name)
     keep_what_appears_new(app)
 
     button(app, "Änderung speichern").click()
@@ -282,6 +355,7 @@ def test_device_3_deleted_elsewhere_while_changing_it_here(app: Page) -> None:
 def test_device_4_form_that_has_created_the_workout_changes_it(app: Page) -> None:
     name = create(app)
     exercise_select(app).select_option(label=name)
+    no_reading_time(app)
     weight = app.get_by_label("Gewicht (kg)")
     for index in (2, 1):
         app.get_by_role("button", name=f"Satz {index + 1} entfernen").click()
@@ -291,11 +365,45 @@ def test_device_4_form_that_has_created_the_workout_changes_it(app: Page) -> Non
     save.click()
     expect(form_message(app)).to_contain_text("Keine Verbindung")
     weight.fill("45")
+    app.route("**/api/exercises", lambda route: route.abort())  # no reload
+    for _ in range(2):  # it stays a new form until the history shows the workout
+        save.click()
+        expect(form_message(app)).to_contain_text("schon mit anderen Werten")
+        expect(save).to_be_enabled()
+    assert weights(app, name) == [[40]]
+    app.unroute("**/api/exercises")
     save.click()
-    expect(form_message(app)).to_contain_text("schon mit anderen Werten")
     expect(app.get_by_role("article")).to_contain_text(shows("40"))
 
     button(app, "Änderung speichern").click()
 
     expect(app.get_by_text("Änderung gespeichert.")).to_be_visible()
     assert weights(app, name) == [[45]]
+
+
+def test_device_4_own_change_after_a_lost_answer_is_no_other_device(app: Page) -> None:
+    name = open_newest(app, (1, 40))
+    no_reading_time(app)
+    weight = app.get_by_label("Gewicht (kg)")
+    save = button(app, "Änderung speichern")
+    history = app.get_by_role("article")
+
+    save_without_an_answer(app, "45")
+    weight.fill("47")
+    save.click()
+    expect(app.get_by_text("Änderung gespeichert.")).to_be_visible()
+    assert weights(app, name) == [[47]]
+
+    history.get_by_role("button", name="Ändern").click()
+    save_without_an_answer(app, "50")
+    change_elsewhere(app, name, 65)  # now another device has changed it
+    save.click()
+    expect(form_message(app)).to_contain_text("inzwischen geändert")
+    expect(history).to_contain_text(shows("65"))
+    assert weights(app, name) == [[65]]
+
+    save_without_an_answer(app, "55")  # the history still shows 65 kg
+    history.get_by_role("button", name="Löschen").click()
+    app.get_by_role("dialog").get_by_role("button", name="Löschen").click()
+    expect(app.get_by_text("Training gelöscht.")).to_be_visible()
+    assert stored(app, name) == []
