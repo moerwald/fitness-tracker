@@ -1,5 +1,5 @@
-"""Specification 0005: the login. The page's part is in
-browser_tests/test_login.py."""
+"""Specifications 0005 and 0010: the login and changing the password. The page's
+part is in browser_tests/test_login.py."""
 
 import hashlib
 import io
@@ -1069,3 +1069,397 @@ def test_login_12_the_app_itself_can_still_change_data(
     response = device.post("/api/exercises", json={"name": "A"}, headers=headers)
 
     assert response.status_code == 201
+
+
+# Specification 0010. LOGIN-16: "Passwort ändern"
+
+OLD_WRONG = "Das alte Passwort ist falsch."
+A_WRONG_ONE = "falsches Passwort"
+
+
+def change_password(
+    client: TestClient,
+    new: object = NEW_PASSPHRASE,
+    old: object = PASSPHRASE,
+    **headers: str,
+) -> Response:
+    # json.dumps escapes a lone surrogate, which the client's json= cannot send.
+    return client.post(
+        "/api/password",
+        content=json.dumps({"old_password": old, "new_password": new}),
+        headers={"Content-Type": "application/json", **headers},
+    )
+
+
+def stored_login(db_path: Path) -> list[Any]:
+    """The password and who is logged in."""
+    return rows(db_path, "SELECT password_hash FROM login") + rows(
+        db_path, "SELECT token_hash FROM session ORDER BY token_hash"
+    )
+
+
+def test_login_16_only_the_new_password_works_and_other_devices_are_logged_out(
+    app: FastAPI,
+) -> None:
+    mine, other = logged_in(browser(app)), logged_in(browser(app))
+    old_cookie = mine.cookies["fitness_session"]
+
+    response = change_password(mine)
+
+    assert response.status_code == 204, response.text
+    assert is_in(mine)  # this device stays logged in
+    add_exercise(mine)
+    assert not is_in(other)
+    assert enter(browser(app), PASSPHRASE).status_code == 401
+    assert enter(browser(app), NEW_PASSPHRASE).status_code == 204
+    # With a new value: the old one of this device is worth nothing, also a copy.
+    assert mine.cookies["fitness_session"] != old_cookie
+    mine.cookies.clear()
+    mine.cookies.set("fitness_session", old_cookie)
+    assert not is_in(mine)
+
+
+def test_login_16_the_new_cookie_is_as_safe_and_lasts_as_long(
+    app: FastAPI, db_path: Path, clock: Clock
+) -> None:
+    device = browser(app, "https://127.0.0.1")
+    logged_in(device)
+    clock.now += timedelta(days=30)
+
+    cookie = change_password(device).headers["set-cookie"]
+
+    for part in ("Secure", "HttpOnly", "SameSite=strict", "Path=/"):
+        assert part in cookie
+    age = re.search(r"Max-Age=(\d+)", cookie)
+    assert age and int(age[1]) >= timedelta(days=90).total_seconds()
+    restarted = browser(create_app(db_path, clock), "https://127.0.0.1")
+    restarted.cookies = device.cookies
+    assert is_in(restarted)
+
+
+def test_login_16_a_wrong_old_password_changes_nothing(
+    app: FastAPI, db_path: Path
+) -> None:
+    mine = logged_in(browser(app))
+    logged_in(browser(app))
+    before = stored_login(db_path)
+
+    response = change_password(mine, old=A_WRONG_ONE)
+
+    # Not 401: the page would take this device for logged out.
+    assert response.status_code == 422
+    assert response.json() == {"message": OLD_WRONG}
+    assert "set-cookie" not in response.headers
+    assert stored_login(db_path) == before
+    assert is_in(mine)
+
+
+@pytest.mark.parametrize(
+    ("new", "problem"),
+    [
+        ("elf Zeichen", "mindestens 12 Zeichen"),
+        ("", "mindestens 12 Zeichen"),
+        ("a\u0308" * 11, "mindestens 12 Zeichen"),  # 11, typed as 22 parts
+        ("x" * 1001, "höchstens 1000 Zeichen"),
+        ("x" * 1_000_000, "höchstens 1000 Zeichen"),
+        ("\ud800" * 20, "ungültige Zeichen"),
+        (123456789012, "ungültig"),
+        (None, "ungültig"),
+    ],
+)
+def test_login_16_a_refused_new_password_changes_nothing(
+    app: FastAPI,
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    new: object,
+    problem: str,
+) -> None:
+    mine = logged_in(browser(app))
+    before = stored_login(db_path)
+    checks = count_checks(monkeypatch)
+
+    # With a wrong old password too: the new one is looked at first.
+    for old in (PASSPHRASE, A_WRONG_ONE):
+        assert_error(change_password(mine, new=new, old=old), problem, 422)
+
+    assert checks == []
+    assert stored_login(db_path) == before
+
+
+@pytest.mark.parametrize(
+    ("new", "entered"),
+    [
+        ("zwölf Zeiche", "zwölf Zeiche"),
+        ("x" * 1000, "x" * 1000),
+        # The same characters, as another keyboard puts them together.
+        ("U\u0308bung \u00fcber alles", "\u00dcbung u\u0308ber alles"),
+    ],
+)
+def test_login_16_the_new_password_is_read_as_by_the_command(
+    app: FastAPI, new: str, entered: str
+) -> None:
+    assert change_password(logged_in(browser(app)), new=new).status_code == 204
+
+    assert enter(browser(app), entered).status_code == 204
+
+
+def test_login_16_without_a_login_nothing_is_changed_or_counted(
+    app: FastAPI, clock: Clock
+) -> None:
+    ended = logged_in(browser(app))
+    clock.now += timedelta(days=91)
+
+    for device in (ended, browser(app)):
+        for old in [PASSPHRASE] + [A_WRONG_ONE] * 6:
+            assert change_password(device, old=old).status_code == 401
+
+    assert enter(browser(app), PASSPHRASE).status_code == 204
+
+
+@pytest.mark.parametrize("headers", OTHER_SITES)
+def test_login_16_another_website_cannot_change_the_password(
+    app: FastAPI, db_path: Path, headers: dict[str, str]
+) -> None:
+    mine = logged_in(browser(app))
+    before = stored_login(db_path)
+
+    for old in [PASSPHRASE] + [A_WRONG_ONE] * 6:
+        assert change_password(mine, old=old, **headers).status_code == 403
+
+    assert stored_login(db_path) == before
+    assert enter(browser(app), PASSPHRASE).status_code == 204  # nothing counted
+
+
+def test_login_16_the_command_changes_the_password_meanwhile(
+    app: FastAPI, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = logged_in(browser(app))
+    real = hashlib.scrypt
+    third = "ein drittes Passwort"
+
+    def change_meanwhile(*args: Any, **kwargs: Any) -> bytes:
+        monkeypatch.setattr(hashlib, "scrypt", real)
+        assert command(db_path, third).returncode == 0
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(hashlib, "scrypt", change_meanwhile)
+
+    assert change_password(mine).status_code == 401  # it logged out all devices
+    assert enter(browser(app), NEW_PASSPHRASE).status_code == 401
+    assert enter(browser(app), third).status_code == 204
+
+
+def test_login_16_only_the_password_that_was_checked_is_replaced(
+    app: FastAPI, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = logged_in(browser(app))
+    real = hashlib.scrypt
+    other_hash = login.hash_password("ein drittes Passwort")
+
+    def change_meanwhile(*args: Any, **kwargs: Any) -> bytes:
+        monkeypatch.setattr(hashlib, "scrypt", real)
+        with db.connect(db_path) as conn:
+            conn.execute("UPDATE login SET password_hash = ?", (other_hash,))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(hashlib, "scrypt", change_meanwhile)
+
+    assert_error(change_password(mine), OLD_WRONG, 422)
+    assert rows(db_path, "SELECT password_hash FROM login") == [(other_hash,)]
+    assert is_in(mine)
+
+
+def test_login_16_a_device_that_was_logged_out_meanwhile_changes_nothing(
+    app: FastAPI, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Such as by "Überall abmelden" on another device."""
+    mine = logged_in(browser(app))
+    real = hashlib.scrypt
+
+    def log_out_meanwhile(*args: Any, **kwargs: Any) -> bytes:
+        monkeypatch.setattr(hashlib, "scrypt", real)
+        with db.connect(db_path) as conn:
+            conn.execute("DELETE FROM session")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(hashlib, "scrypt", log_out_meanwhile)
+
+    assert change_password(mine).status_code == 401
+    assert rows(db_path, "SELECT * FROM session") == []
+    assert enter(browser(app), PASSPHRASE).status_code == 204
+
+
+def test_login_16_a_change_that_fails_half_way_changes_nothing(
+    app: FastAPI, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = logged_in(browser(app))
+    logged_in(browser(app))
+    before = stored_login(db_path)
+
+    def broken(*args: Any) -> str:
+        raise OSError("broken")
+
+    monkeypatch.setattr("secrets.token_urlsafe", broken)
+
+    assert change_password(mine).status_code == 500
+    assert stored_login(db_path) == before
+
+
+def test_login_16_many_changes_at_once_leave_one_password_and_one_device(
+    app: FastAPI, db_path: Path, clock: Clock
+) -> None:
+    mine = logged_in(browser(app))
+    logged_in(browser(app))
+    start = threading.Barrier(20)
+
+    def change(number: int) -> Response:
+        device = browser(app)
+        device.cookies.set("fitness_session", mine.cookies["fitness_session"])
+        start.wait()
+        return change_password(device, new=f"neues Passwort {number}")
+
+    with ThreadPoolExecutor(20) as pool:
+        answers = list(pool.map(change, range(20)))
+
+    [winner] = [number for number in range(20) if answers[number].status_code == 204]
+    assert {answer.status_code for answer in answers} <= {204, 401, 422, 429}
+    assert len(rows(db_path, "SELECT * FROM session")) == 1
+    # Those that checked after the change were wrong, and may have to wait.
+    clock.now += timedelta(hours=1)
+    assert enter(browser(app), f"neues Passwort {winner}").status_code == 204
+
+
+def test_login_16_no_password_is_in_a_file_log_or_answer(
+    app: FastAPI,
+    db_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    caplog.set_level("DEBUG")
+    mine = logged_in(browser(app))
+    answers = [
+        change_password(mine, old=PASSPHRASE + " falsch"),
+        change_password(mine, new="kurzes Wort"),
+        change_password(mine, new=[NEW_PASSPHRASE]),
+        change_password(mine, old=[PASSPHRASE]),
+        change_password(mine),
+    ]
+    real = hashlib.scrypt
+
+    def broken(*args: Any, **kwargs: Any) -> bytes:
+        raise OSError("broken")
+
+    monkeypatch.setattr(hashlib, "scrypt", broken)
+    answers.append(change_password(mine, old=NEW_PASSPHRASE, new=PASSPHRASE))
+    monkeypatch.setattr(hashlib, "scrypt", real)
+
+    assert [a.status_code for a in answers] == [422, 422, 422, 422, 204, 500]
+    for text in [caplog.text] + [answer.text for answer in answers]:
+        for secret in (PASSPHRASE, NEW_PASSPHRASE, "kurzes Wort", "scrypt$"):
+            assert secret not in text
+    for secret in (PASSPHRASE, NEW_PASSPHRASE):
+        assert secret.encode() not in db_path.read_bytes()
+
+
+# LOGIN-17: wrong old passwords
+
+
+def wrong_change(client: TestClient, times: int = 1) -> Response:
+    for _ in range(times):
+        response = change_password(client, old=A_WRONG_ONE)
+    return response
+
+
+@pytest.mark.parametrize(("logins", "changes"), [(0, 5), (5, 0), (3, 2), (1, 4)])
+def test_login_17_login_and_change_share_the_count_and_the_waiting_time(
+    app: FastAPI,
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    logins: int,
+    changes: int,
+) -> None:
+    mine = logged_in(browser(app))
+    before = stored_login(db_path)
+    if logins:
+        wrong(browser(app), logins)
+    if changes:
+        fifth = wrong_change(mine, changes)
+        if not logins:
+            assert_error(fifth, "1 Minute", 422)
+    checks = count_checks(monkeypatch)
+
+    response = change_password(mine)
+
+    assert_error(response, "Bitte noch 1 Minute warten", 429)
+    assert int(response.headers["retry-after"]) == 60
+    assert enter(browser(app), PASSPHRASE).status_code == 429
+    assert checks == []
+    assert stored_login(db_path) == before
+    assert is_in(mine)  # this device stays logged in
+    add_exercise(mine)
+
+
+def test_login_17_the_waiting_time_doubles_and_a_right_old_password_ends_the_count(
+    app: FastAPI, db_path: Path, clock: Clock
+) -> None:
+    mine = logged_in(browser(app))
+    wrong_change(mine, 5)
+    restarted = browser(create_app(db_path, clock))
+    assert enter(restarted, PASSPHRASE).status_code == 429  # also after a restart
+    clock.now += timedelta(minutes=1)
+    assert_error(wrong_change(mine), "2 Minuten", 422)
+    clock.now += timedelta(minutes=2)
+
+    assert change_password(mine).status_code == 204
+
+    assert wrong(browser(app), 4).json() == {"message": WRONG}
+    assert enter(browser(app), NEW_PASSPHRASE).status_code == 204
+
+
+@pytest.mark.parametrize("new", ["zu kurz", "", "x" * 1001])
+def test_login_17_an_error_in_the_new_password_does_not_count(
+    app: FastAPI, new: str
+) -> None:
+    mine = logged_in(browser(app))
+
+    for _ in range(6):
+        assert change_password(mine, new=new, old=A_WRONG_ONE).status_code == 422
+
+    assert wrong(browser(app), 4).json() == {"message": WRONG}
+    assert enter(browser(app), PASSPHRASE).status_code == 204
+
+
+def test_login_17_an_empty_password_does_not_count(app: FastAPI, db_path: Path) -> None:
+    mine = logged_in(browser(app))
+
+    for _ in range(6):
+        assert enter(browser(app), "").status_code == 401
+        assert_error(change_password(mine, old=""), OLD_WRONG, 422)
+
+    assert rows(db_path, "SELECT failures, blocked_until FROM login") == [(0, 0)]
+    assert change_password(mine).status_code == 204
+
+
+def test_login_17_100_guesses_at_once_get_5_checks(
+    app: FastAPI, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A slow check, as the real one is: only then can guesses overtake each other.
+    monkeypatch.setattr(login, "SCRYPT", REAL_SCRYPT)
+    assert command(db_path, PASSPHRASE).returncode == 0
+    mine = logged_in(browser(app))
+    checks = count_checks(monkeypatch)
+    start = threading.Barrier(100)
+
+    def guess(number: int) -> int:
+        device = browser(app)
+        device.cookies = mine.cookies
+        start.wait()
+        return change_password(device, old=f"geraten {number}").status_code
+
+    with ThreadPoolExecutor(100) as pool:
+        answers = list(pool.map(guess, range(100)))
+
+    assert len(checks) == 5
+    assert sorted(answers) == [422] * 5 + [429] * 95
+    assert enter(browser(app), PASSPHRASE).status_code == 429
+    assert is_in(mine)

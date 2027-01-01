@@ -1,5 +1,5 @@
 """The login with one password (0005, ADR 0006): what needs it, the password, the
-sessions, and the routes to log in and out."""
+sessions, and the routes to log in, log out and change the password (0010)."""
 
 import hashlib
 import hmac
@@ -45,6 +45,7 @@ SCRYPT = (2**15, 8, 3)
 NOT_LOGGED_IN = "Bitte melde dich an."
 NOT_SET_UP = "Auf dem Server muss zuerst ein Passwort gesetzt werden."
 WRONG = "Das Passwort ist falsch."
+OLD_WRONG = "Das alte Passwort ist falsch."
 TOO_MANY = "Zu viele falsche Passwörter."
 
 
@@ -96,18 +97,41 @@ def _matches(password: str, stored: str) -> bool:
     return hmac.compare_digest(entered, bytes.fromhex(digest))
 
 
-def set_password(conn: sqlite3.Connection, password: str) -> None:
-    """Also logs out all devices and ends a waiting time (LOGIN-8). A password
-    that is refused changes nothing and raises a ValueError."""
+class RefusedPassword(ValueError):
+    """Why a new password is refused: in English for the command on the server,
+    in German for the page."""
+
+    def __init__(self, english: str, german: str) -> None:
+        super().__init__(english)
+        self.german = german
+
+
+def check_new_password(password: str) -> None:
+    """Raises RefusedPassword, for the command and for the app."""
     length = len(normalised(password))
     if length < MIN_LENGTH:
-        raise ValueError(f"The password needs at least {MIN_LENGTH} characters.")
+        raise RefusedPassword(
+            f"The password needs at least {MIN_LENGTH} characters.",
+            f"Das neue Passwort braucht mindestens {MIN_LENGTH} Zeichen.",
+        )
     if max(length, len(password)) > MAX_LENGTH:
-        raise ValueError(f"The password may have at most {MAX_LENGTH} characters.")
+        raise RefusedPassword(
+            f"The password may have at most {MAX_LENGTH} characters.",
+            f"Das neue Passwort darf höchstens {MAX_LENGTH} Zeichen haben.",
+        )
     try:
         password.encode("utf-8")
     except UnicodeEncodeError:
-        raise ValueError("The password is not valid UTF-8.") from None
+        raise RefusedPassword(
+            "The password is not valid UTF-8.",
+            "Das neue Passwort enthält ungültige Zeichen.",
+        ) from None
+
+
+def set_password(conn: sqlite3.Connection, password: str) -> None:
+    """Also logs out all devices and ends a waiting time (LOGIN-8). A password
+    that is refused changes nothing and raises a ValueError."""
+    check_new_password(password)
     conn.execute(
         "INSERT OR REPLACE INTO login (id, password_hash) VALUES (1, ?)",
         (hash_password(password),),
@@ -178,18 +202,25 @@ def _count_attempt(connect: Connect, now: float) -> tuple[str, float]:
     )
 
 
-def check_password(connect: Connect, password: str, now: float) -> str:
-    """The stored hash, if the password is right. Otherwise an ApiError."""
+def check_password(
+    connect: Connect,
+    password: str,
+    now: float,
+    wrong: str = WRONG,
+    status: int = 401,
+) -> str:
+    """The stored hash, if the password is right. Otherwise an ApiError, with
+    `wrong` and `status` for a wrong one."""
     # Nothing is typed by mistake, so it is no attempt.
     if not password:
-        raise ApiError(WRONG, 401)
+        raise ApiError(wrong, status)
     stored, blocked_until = _count_attempt(connect, now)
     # Outside the transaction: a check takes a while. The length is checked
     # first, so that a huge input costs nothing.
     if len(password) > MAX_LENGTH or not _matches(password, stored):
         wait = blocked_until - now
         after = f" {TOO_MANY} Bitte {_wait(wait)} warten." if wait > 0 else ""
-        raise ApiError(WRONG + after, 401)
+        raise ApiError(wrong + after, status)
     return stored
 
 
@@ -376,6 +407,64 @@ def log_in(
     password = read(LoginInput, body).password
     token = _log_in(request, database, password, now)
     _set_cookie(response, token, _over_https(request))
+
+
+class PasswordInput(InputModel):
+    old_password: str
+    new_password: str
+
+
+def _change_password(
+    request: Request,
+    connect: Connect,
+    entered: PasswordInput,
+    now: datetime,
+    secure: bool,
+) -> str:
+    """The value of the new cookie of this device (LOGIN-16)."""
+    # First: an error in the new password does not count (LOGIN-17).
+    try:
+        check_new_password(entered.new_password)
+    except RefusedPassword as refused:
+        raise ApiError(refused.german) from None
+    # 422 and not 401, which would tell the page that the login has ended.
+    old = check_password(connect, entered.old_password, now.timestamp(), OLD_WRONG, 422)
+    new = hash_password(entered.new_password)  # outside the transaction: slow
+    # One transaction: an error in it rolls everything back.
+    with connect() as conn:
+        # Both may have happened while the passwords were hashed: this device was
+        # logged out, or the password was changed.
+        own = conn.execute(
+            "DELETE FROM session WHERE token_hash = ?",
+            (request.state.session.token_hash,),
+        )
+        if not own.rowcount:
+            body = Refusal(message=NOT_LOGGED_IN, password_missing=False)
+            raise ApiError(body, 401)
+        changed = conn.execute(
+            "UPDATE login SET password_hash = ? WHERE password_hash = ?", (new, old)
+        )
+        if not changed.rowcount:
+            raise ApiError(OLD_WRONG)
+        conn.execute("DELETE FROM session")  # all other devices
+        # Also ends the count of wrong passwords, as a login does.
+        token = create_session(conn, now.timestamp(), secure, new)
+    assert token is not None  # the hash has just been stored
+    return token
+
+
+@router.post("/api/password", status_code=204)
+def change_password(
+    request: Request,
+    response: Response,
+    body: dict[Any, Any],
+    database: Database,
+    now: Now,
+) -> None:
+    entered = read(PasswordInput, body)
+    secure = request.state.session.secure or _over_https(request)
+    token = _change_password(request, database, entered, now, secure)
+    _set_cookie(response, token, secure)
 
 
 def _remove_cookie(request: Request, response: Response) -> None:
