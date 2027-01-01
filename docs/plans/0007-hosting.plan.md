@@ -49,7 +49,7 @@ Whoever can change `main` can bring code to the server. So two things are needed
 3. **Updates:** publishing the image, the nightly update and going back.
 4. **Icon** for the home screen of the iPhone.
 
-The app goes online after pull request 2, so that there is no day without a backup.
+The app goes online after pull request 2, so that there is no day without a backup. Until pull request 3, the server builds the app from the code in `main`, and an update is one command.
 
 ## What the user does
 
@@ -63,8 +63,6 @@ Keys and passwords stay with the user and on the server. They are never in the r
 ## Costs (to be checked before ordering)
 
 Server about 6 to 7 euros per month without tax, domain about 10 to 20 euros per year, storage less than 1 euro per month, e-mail service free.
-
-Until pull request 3, the server builds the app from the code in `main`, and an update is one command.
 
 ## Open points for the specification of the backup
 
