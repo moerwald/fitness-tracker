@@ -16,7 +16,8 @@ import { germanNumber } from './numbers.js';
  */
 const byName = (a, b) => a.name.localeCompare(b.name, 'de');
 
-// A double tap must not answer a question that nobody has read yet.
+// A double tap must not answer a question, or save over a value, that nobody has
+// read yet.
 const READING_TIME = 400; // milliseconds
 
 // Getters need their type written down: TypeScript cannot work it out from `this`.
@@ -46,7 +47,8 @@ export function createTracker() {
     formError: '',
     message: '',
     failed: false,
-    dialog: { question: '', yes: '', no: '', fresh: false }, // fresh: just opened
+    dialog: { question: '', yes: '', no: '' },
+    fresh: false, // there is something new to read: taps are ignored
     freshTimer: 0,
     busy: false, // a user action is running
     timer: 0, // hides the message
@@ -243,11 +245,10 @@ export function createTracker() {
       // The event 'close' comes with the next frame. A late one of the question
       // before must not answer this one.
       settle();
-      this.dialog = { question, yes, no, fresh: true };
+      this.dialog = { question, yes, no };
       dialog.returnValue = '';
       dialog.showModal();
-      clearTimeout(this.freshTimer);
-      this.freshTimer = setTimeout(() => { this.dialog.fresh = false; }, READING_TIME);
+      this.ignoreTaps();
       return new Promise((resolve) => {
         const closed = () => { if (!dialog.open) settle(); };
         settle = () => {
@@ -259,10 +260,16 @@ export function createTracker() {
       });
     },
 
-    /** @param {MouseEvent} event On a button of the dialog. */
-    tapAnswer(event) {
+    ignoreTaps() {
+      this.fresh = true;
+      clearTimeout(this.freshTimer);
+      this.freshTimer = setTimeout(() => { this.fresh = false; }, READING_TIME);
+    },
+
+    /** @param {MouseEvent} event On a button that ignores early taps. */
+    guardTap(event) {
       // The keyboard clicks with detail 0.
-      if (this.dialog.fresh && event.detail) event.preventDefault();
+      if (this.fresh && event.detail) event.preventDefault();
     },
 
     async mayDrop() {

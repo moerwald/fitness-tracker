@@ -36,6 +36,7 @@ import { toNumber } from './numbers.js';
  * @property {(id: number) => Promise<void>} show
  * @property {(question: string, yes: string, no: string) => Promise<boolean>} ask
  * @property {(message: string, failed?: boolean) => void} notify
+ * @property {() => void} ignoreTaps
  * @property {(action: () => Promise<void>, onError?: (error: ApiError) => void) => Promise<void>} run
  * @property {(change: () => Promise<unknown>) => Promise<void>} store
  */
@@ -128,6 +129,24 @@ export function createWeight() {
       draft.filledDate = current.date;
     },
 
+    /**
+     * The value of the form is gone. What the user has typed stays, as input for
+     * a new value with this date.
+     *
+     * @param {Draft} draft
+     */
+    keepAsNew(draft) {
+      if (!this.draftDirty) {
+        this.newDraft();
+        return;
+      }
+      draft.id = null;
+      draft.frozen = true;
+      draft.filled = '';
+      draft.filledDate = this.around.today;
+      this.around.ignoreTaps(); // the button now creates the value again
+    },
+
     /** @param {Event} event The input. The first one fixes the date. */
     startDraft(event) {
       const draft = /** @type {Draft} */ (this.draft);
@@ -188,8 +207,11 @@ export function createWeight() {
             break;
           } catch (thrown) {
             const { status, message, stored, current } = /** @type {ApiError} */ (thrown);
-            if (status === 404) this.newDraft(); // deleted elsewhere
-            if (current) this.rebase(draft, current); // changed elsewhere
+            if (status === 404) this.keepAsNew(draft); // deleted elsewhere
+            if (current) { // changed elsewhere
+              this.rebase(draft, current);
+              around.ignoreTaps(); // the message has to be read first
+            }
             if (status !== 409 || !stored) throw thrown;
             if (!await around.ask(message, 'Ersetzen', 'Nein')) return;
             replaces = stored.weight;

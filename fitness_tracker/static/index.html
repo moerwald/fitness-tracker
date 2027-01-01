@@ -198,7 +198,8 @@
         </div>
         <p class="error" role="alert" x-show="draftError" x-text="draftError"></p>
         <div class="row">
-          <button class="primary grow" x-text="draft.id ? 'Änderung speichern' : 'Speichern'"></button>
+          <button class="primary grow" x-text="draft.id ? 'Änderung speichern' : 'Speichern'"
+                  :aria-disabled="fresh" @click="guardTap($event)"></button>
           <template x-if="draft.id">
             <button type="button" @click="newDraft()">Abbrechen</button>
           </template>
@@ -258,10 +259,10 @@
     <form method="dialog">
       <p class="wrap" x-text="dialog.question"></p>
       <div class="row">
-        <button value="no" autofocus x-text="dialog.no" :aria-disabled="dialog.fresh"
-                @click="tapAnswer($event)"></button>
-        <button value="yes" class="danger" x-text="dialog.yes" :aria-disabled="dialog.fresh"
-                @click="tapAnswer($event)"></button>
+        <button value="no" autofocus x-text="dialog.no" :aria-disabled="fresh"
+                @click="guardTap($event)"></button>
+        <button value="yes" class="danger" x-text="dialog.yes" :aria-disabled="fresh"
+                @click="guardTap($event)"></button>
       </div>
     </form>
   </dialog>

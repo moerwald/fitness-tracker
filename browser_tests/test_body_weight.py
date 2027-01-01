@@ -5,7 +5,7 @@ day for all tests, so each test starts without any.
 """
 
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -88,6 +88,25 @@ def dialog(page: Page) -> Locator:
 def answer(page: Page, name: str) -> None:
     # With the keyboard: a tap would have to wait until the question can be read.
     dialog(page).get_by_role("button", name=name, exact=True).press("Enter")
+
+
+def open_with_a_clock_to_stop(page: Page) -> None:
+    page.clock.install()
+    page.reload()
+    open_weight(page)
+
+
+def stop_time(page: Page) -> None:
+    """From now on, what has just appeared stays new: no timer of the page runs."""
+    page.clock.pause_at(datetime.now() + timedelta(seconds=30))
+
+
+def tap_at_once(page: Page, target: Locator) -> None:
+    """Without waiting until the target accepts taps, unlike click()."""
+    target.scroll_into_view_if_needed()
+    box = target.bounding_box()
+    assert box is not None
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
 
 def values_text(*weights: str) -> re.Pattern[str]:
@@ -221,6 +240,21 @@ def test_weight_4_question_before_a_value_is_replaced(app: Page) -> None:
         enter(app, "81,9")
     assert same.value.ok
     expect(dialog(app)).to_be_hidden()
+
+
+def test_weight_4_early_tap_replaces_nothing(app: Page) -> None:
+    store(app, 82.4)
+    open_with_a_clock_to_stop(app)
+    weight_input(app).fill("81,9")
+    stop_time(app)
+    button(app, "Speichern").click()
+    replace = dialog(app).get_by_role("button", name="Ersetzen")
+    expect(replace).to_be_visible()
+
+    tap_at_once(app, replace)
+
+    expect(dialog(app)).to_be_visible()
+    assert stored(app) == [82.4]
 
 
 def test_weight_4_another_value_meanwhile_is_asked_about_again(app: Page) -> None:
@@ -364,6 +398,68 @@ def test_weight_13_changed_elsewhere_while_changing_it_here(app: Page) -> None:
     expect(history(app)).to_contain_text(["81 kg"])
 
 
+def test_weight_13_date_changed_elsewhere_is_kept(app: Page) -> None:
+    store(app, 82.4)
+    open_weight(app)
+    history(app).first.get_by_role("button", name="Ändern").click()
+    weight_input(app).fill("81")
+    change_elsewhere(app, 82.4, days_ago=1)
+
+    button(app, "Änderung speichern").click()
+    message = app.locator("#weight-form").get_by_role("alert")
+    expect(message).to_contain_text("inzwischen geändert")
+    button(app, "Änderung speichern").click()
+
+    yesterday = german(today() - timedelta(days=1))
+    expect(history(app)).to_contain_text([re.compile(f"{yesterday}\\s+81 kg")])
+    expect(history(app)).to_have_count(1)
+
+
+def test_weight_13_deleted_elsewhere_while_changing_it_here(app: Page) -> None:
+    name = create(app, (1, 40))
+    store(app, 82.4, 1)
+    open_weight(app)
+    history(app).first.get_by_role("button", name="Ändern").click()
+    weight_input(app).fill("81")
+    [entry] = app.request.get(URL).json()
+    assert app.request.delete(f"{URL}/{entry['id']}", data=shown(entry)).ok
+
+    button(app, "Änderung speichern").click()
+
+    expect(app.get_by_text("Diesen Wert gibt es nicht mehr.")).to_be_visible()
+    expect(history(app)).to_have_count(0)
+    expect(weight_input(app)).to_have_value("81")
+    yesterday = today() - timedelta(days=1)
+    expect(date_input(app)).to_have_value(yesterday.isoformat())
+    exercise_select(app).select_option(label=name)  # still unsaved input
+    answer(app, "Nein")
+    button(app, "Speichern").click()
+    expect(history(app)).to_contain_text([re.compile(f"{german(yesterday)}\\s+81 kg")])
+
+
+def test_weight_13_double_tap_saves_over_nothing_unread(app: Page) -> None:
+    store(app, 82.4)
+    open_with_a_clock_to_stop(app)
+    history(app).first.get_by_role("button", name="Ändern").click()
+    weight_input(app).fill("81")
+    change_elsewhere(app, 80)
+    save = button(app, "Änderung speichern")
+    message = app.locator("#weight-form").get_by_role("alert")
+    save.click()
+    expect(message).to_contain_text("80 kg")
+    change_elsewhere(app, 79)  # once more, while the first message is read
+    stop_time(app)
+
+    tap_at_once(app, save)
+    expect(message).to_contain_text("79 kg")
+    tap_at_once(app, save)  # the second tap of a double tap
+
+    expect(message).to_contain_text("79 kg")
+    assert stored(app) == [79]
+    save.press("Enter")  # the keyboard keeps working
+    expect(history(app)).to_contain_text(["81 kg"])
+
+
 def test_weight_13_changed_elsewhere_before_deleting_it_here(app: Page) -> None:
     store(app, 82.4)
     open_weight(app)
@@ -449,6 +545,33 @@ def test_weight_12_unsaved_input_is_protected(app: Page) -> None:
     exercise_select(app).select_option(label=name)  # nothing typed: no question
     expect(chart(app)).to_have_accessible_name(re.compile(name))
     expect(dialog(app)).to_be_hidden()
+
+
+def test_weight_12_a_new_question_is_not_answered_by_the_one_before(
+    app: Page,
+) -> None:
+    name = create(app, (1, 40))
+    open_weight(app)
+    weight_input(app).fill("82")
+
+    # "Nein", and the same question again before the browser has reported that
+    # the first dialog is closed.
+    exercise_select(app).evaluate(
+        """(select, name) => {
+            const id = [...select.options].find((o) => o.text === name).value;
+            const choose = () => {
+                select.value = id;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            };
+            choose();
+            document.querySelector('dialog [value=no]').click();
+            choose();
+        }""",
+        name,
+    )
+    answer(app, "Verwerfen")
+
+    expect(chart(app)).to_have_accessible_name(re.compile(name))
 
 
 @pytest.mark.parametrize("typed", [True, False])
