@@ -1,6 +1,6 @@
 # ADR 0006: How the login works
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-01
 
 ## Context
