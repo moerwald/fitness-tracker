@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# What setup.sh and update.sh share.
+# What the scripts of a server share.
 
 say() { printf '\n== %s\n' "$*"; }
 die() {
@@ -30,4 +30,15 @@ wait_for_app() {
     sleep 1
   done
   return 1
+}
+
+# As in fitness_tracker/backup.py.
+backup_configured() {
+  [[ -f ${FITNESS_TRACKER_BACKUP_CONFIG:-/etc/fitness-tracker/backup.json} ]]
+}
+
+backup_warning() {
+  ! backup_configured || return 0
+  printf '\nWARNING: NO BACKUP is configured. If this server breaks, the data is lost.\n'
+  printf 'Run server/setup.sh again to set it up (README, Backup).\n'
 }

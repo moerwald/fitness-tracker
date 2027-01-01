@@ -53,6 +53,7 @@ main() {
   docker image prune --force >/dev/null || true
   docker builder prune --all --force >/dev/null || true
   say "Updated. The app runs $version and answers."
+  backup_warning
 }
 
 # In one piece: the update replaces this file while it runs.

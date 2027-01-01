@@ -1,0 +1,13 @@
+[Unit]
+Description=Fitness-Tracker: nightly backup
+
+[Timer]
+# 01:15 UTC: before the restart after updates (02:30 UTC), far from the updates
+# in the morning, and on the same date as in Berlin.
+OnCalendar=*-*-* 01:15:00 UTC
+RandomizedDelaySec=5min
+# After a night in which the server was off: as soon as it is on again.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
