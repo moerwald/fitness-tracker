@@ -1,6 +1,6 @@
 # Specification 0010: Password and menu in the app
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Plan:** [0010-password-and-menu.plan.md](../plans/0010-password-and-menu.plan.md)
 
 Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude and approved by the user with this specification.
