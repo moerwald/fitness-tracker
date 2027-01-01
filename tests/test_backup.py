@@ -1,0 +1,685 @@
+"""Specification 0007, part 2: the backup. The way through a real storage, with
+age and the image, is tested by ci/backup_test.py (HOST-17), the setup on a
+server by ci/server_test.py."""
+
+import http.server
+import json
+import os
+import signal
+import sqlite3
+import stat
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from helpers import PASSPHRASE, Clock, add_exercise, history, log
+
+from fitness_tracker import backup, database_file, db, login, s3
+from fitness_tracker.app import create_app
+
+OTHER_PHRASE = "Kniebeuge am Morgen 34"
+
+
+def names(path: Path) -> list[str]:
+    with closing(sqlite3.connect(path)) as conn:
+        return [x for (x,) in conn.execute("SELECT name FROM exercise ORDER BY id")]
+
+
+def insert(path: Path, name: str) -> None:
+    with db.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO exercise (name, name_key) VALUES (?, ?)", (name, name)
+        )
+
+
+def database(path: Path, *exercises: str, phrase: str = PASSPHRASE) -> Path:
+    db.migrate(path)
+    with db.connect(path) as conn:
+        login.set_password(conn, phrase)
+    for name in exercises:
+        insert(path, name)
+    return path
+
+
+def copy_of(data: bytes, folder: Path) -> Path:
+    file = folder / "copy.db"
+    file.write_bytes(data)
+    return file
+
+
+def contents(path: Path) -> list[str]:
+    with closing(sqlite3.connect(path)) as conn:
+        return list(conn.iterdump())
+
+
+def kept_files(path: Path) -> list[Path]:
+    return sorted(path.parent.glob(f"{path.name}.before-restore-*"))
+
+
+# HOST-12: make a backup.
+
+
+def test_host_12_the_copy_has_all_that_was_saved_also_while_the_app_saves(
+    tmp_path: Path,
+) -> None:
+    path = database(tmp_path / "app.db", "before")
+    with closing(sqlite3.connect(path, isolation_level=None)) as saving:
+        saving.execute("BEGIN IMMEDIATE")
+        saving.execute("INSERT INTO exercise (name, name_key) VALUES ('half', 'half')")
+
+        data = database_file.snapshot(path)
+
+        saving.execute("COMMIT")
+    assert names(copy_of(data, tmp_path)) == ["before"]
+
+
+def test_host_12_the_copy_also_has_what_is_only_in_a_write_ahead_log(
+    tmp_path: Path,
+) -> None:
+    """A plain copy of the file would miss it."""
+    path = database(tmp_path / "app.db")
+    with closing(sqlite3.connect(path, isolation_level=None)) as app:
+        app.execute("PRAGMA journal_mode = WAL")
+        app.execute("PRAGMA wal_autocheckpoint = 0")
+        app.execute("INSERT INTO exercise (name, name_key) VALUES ('new', 'new')")
+
+        with closing(sqlite3.connect(":memory:")) as copy:
+            copy.deserialize(plain(database_file.snapshot(path)))
+            found = copy.execute("SELECT name FROM exercise").fetchall()
+
+    assert found == [("new",)]
+
+
+def plain(data: bytes) -> bytes:
+    """A database of a write-ahead log, marked so that memory can open it."""
+    return data[:18] + b"\x01\x01" + data[20:]
+
+
+def test_host_12_no_database_is_not_an_empty_backup(tmp_path: Path) -> None:
+    with pytest.raises(database_file.Refused, match="no database"):
+        database_file.snapshot(tmp_path / "app.db")
+    assert not (tmp_path / "app.db").exists()
+
+
+def sound(tmp_path: Path) -> bytes:
+    return database_file.snapshot(database(tmp_path / "sound.db", "Latzug"))
+
+
+def broken(data: bytes, what: str) -> bytes:
+    if what == "cut off":
+        return data[: len(data) // 2]
+    if what == "other bytes":
+        return b"x" * 8192
+    if what == "empty":
+        return b""
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as conn:
+        conn.deserialize(data)
+        if what == "no schema version":
+            conn.execute("PRAGMA user_version = 0")
+        else:  # a newer schema
+            conn.execute(f"PRAGMA user_version = {len(db.MIGRATIONS) + 1}")
+        return conn.serialize()
+
+
+DAMAGE = ("cut off", "other bytes", "empty", "no schema version", "newer schema")
+
+
+@pytest.mark.parametrize("what", DAMAGE)
+def test_host_12_an_incomplete_copy_is_not_sent(tmp_path: Path, what: str) -> None:
+    data = broken(sound(tmp_path), what)
+
+    with pytest.raises(database_file.Refused), database_file.checked(data):
+        pass
+
+
+def test_host_12_the_check_finds_a_damaged_page(tmp_path: Path) -> None:
+    path = database(tmp_path / "app.db")
+    with db.connect(path) as conn:
+        conn.executemany(
+            "INSERT INTO exercise (name, name_key) VALUES (?, ?)",
+            [(f"{i:0200}", f"{i:0200}") for i in range(300)],
+        )
+    data = bytearray(database_file.snapshot(path))
+    data[-4096:] = bytes(4096)
+
+    with pytest.raises(database_file.Refused), database_file.checked(bytes(data)):
+        pass
+
+
+# HOST-14: how long they are kept.
+
+
+class Shelf(s3.Storage):
+    """A storage in memory that locks like the buckets of README."""
+
+    def __init__(self, daily_days: int = 30, monthly_days: int = 366) -> None:
+        super().__init__("http://127.0.0.1:1", "id", "key")
+        self.days = {"daily": daily_days, "monthly": monthly_days}
+        self.files: list[tuple[str, str, datetime | None]] = []
+        self.moment = datetime(2027, 1, 1, tzinfo=UTC)
+
+    def put(self, bucket: str, name: str, data: bytes) -> str:
+        days = self.days[bucket]
+        until = self.moment + timedelta(days=days) if days else None
+        self.files.append((bucket, name, until))
+        return str(len(self.files) - 1)
+
+    def versions(self, bucket: str, prefix: str) -> list[s3.Version]:
+        return [
+            s3.Version(b, name, str(number), 1)
+            for number, (b, name, _) in enumerate(self.files)
+            if b == bucket and name.startswith(prefix)
+        ]
+
+    def locked_until(self, bucket: str, name: str, version_id: str) -> datetime | None:
+        return self.files[int(version_id)][2]
+
+    def night(self, *when: int) -> None:
+        self.moment = datetime(*when, tzinfo=UTC)  # type: ignore[misc, arg-type]
+        config = backup.Config("", "daily", "monthly", "id", "key")
+        backup.make_backup(config, self, b"data", self.moment)
+
+    def stored(self, bucket: str) -> list[str]:
+        """The days of the backups."""
+        start = len("fitness-tracker-")
+        return [name[start : start + 10] for b, name, _ in self.files if b == bucket]
+
+
+@pytest.fixture
+def unencrypted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(backup, "encrypt", lambda data, _key: data)
+
+
+@pytest.mark.usefixtures("unencrypted")
+def test_host_14_one_backup_for_each_day_and_one_for_each_month() -> None:
+    shelf = Shelf()
+
+    for when in ((2027, 1, 30), (2027, 1, 31), (2027, 2, 1), (2027, 2, 2)):
+        shelf.night(*when, 1, 15)
+    shelf.night(2027, 2, 2, 18, 0)  # by hand
+
+    assert shelf.stored("daily") == [
+        "2027-01-30",
+        "2027-01-31",
+        "2027-02-01",
+        "2027-02-02",
+        "2027-02-02",
+    ]
+    assert shelf.stored("monthly") == ["2027-01-30", "2027-02-01"]
+    assert len({name for _, name, _ in shelf.files}) == 5
+
+
+@pytest.mark.usefixtures("unencrypted")
+def test_host_14_a_failed_night_at_the_start_of_a_month_is_made_up() -> None:
+    shelf = Shelf()
+    shelf.night(2027, 2, 28, 1, 15)
+
+    # No backup on 1 and 2 March.
+    shelf.night(2027, 3, 3, 1, 15)
+    shelf.night(2027, 3, 4, 1, 15)
+
+    assert shelf.stored("monthly") == ["2027-02-28", "2027-03-03"]
+
+
+@pytest.mark.usefixtures("unencrypted")
+@pytest.mark.parametrize("days", [(0, 366), (30, 0), (7, 366), (30, 30)])
+def test_host_14_a_bucket_that_does_not_lock_long_enough_is_a_failure(
+    days: tuple[int, int],
+) -> None:
+    shelf = Shelf(*days)
+
+    with pytest.raises(backup.BackupError, match="NOT locked"):
+        shelf.night(2027, 1, 1, 1, 15)
+
+
+@pytest.mark.usefixtures("unencrypted")
+def test_host_14_an_unlocked_monthly_file_does_not_count_for_its_month() -> None:
+    shelf = Shelf(30, 0)
+    with pytest.raises(backup.BackupError):
+        shelf.night(2027, 1, 1, 1, 15)
+    shelf.days["monthly"] = 366  # the bucket is set right
+
+    shelf.night(2027, 1, 2, 1, 15)
+
+    assert shelf.stored("monthly") == ["2027-01-01", "2027-01-02"]
+
+
+def test_host_14_the_command_cannot_delete() -> None:
+    assert not [name for name in dir(s3.Storage) if "delete" in name or "hide" in name]
+    assert "DELETE" not in Path(s3.__file__).read_text(encoding="utf-8")
+
+
+# HOST-15: message, and a storage that cannot be reached.
+
+
+class Service(http.server.ThreadingHTTPServer):
+    def __init__(self, answers: list[int]) -> None:
+        self.answers = answers
+        self.requests: list[tuple[str, str, bytes]] = []
+        super().__init__(("127.0.0.1", 0), Answer)
+        self.url = f"http://127.0.0.1:{self.server_address[1]}"
+
+
+class Answer(http.server.BaseHTTPRequestHandler):
+    server: Service
+
+    def do_GET(self) -> None:
+        body = self.rfile.read(int(self.headers.get("content-length") or 0))
+        self.server.requests.append((self.command, self.path, body))
+        status = self.server.answers.pop(0) if self.server.answers else 200
+        self.send_response(status)
+        self.send_header("location", "/elsewhere")
+        self.end_headers()
+
+    do_PUT = do_POST = do_GET
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def service() -> Iterator[Service]:
+    with Service([]) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        yield server
+        server.shutdown()
+        thread.join()
+
+
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    waited: list[float] = []
+    monkeypatch.setattr(time, "sleep", waited.append)
+    return waited
+
+
+def test_host_15_the_storage_is_tried_again_a_few_times(
+    service: Service, waits: list[float]
+) -> None:
+    service.answers = [503, 500, 429]
+    storage = s3.Storage(service.url, "id", "key")
+
+    storage.get(s3.Version("bucket", "name", "1", 1))
+
+    assert len(service.requests) == 4
+    assert len(waits) == 3
+
+
+def test_host_15_and_then_it_gives_up(service: Service, waits: list[float]) -> None:
+    service.answers = [503] * 10
+    storage = s3.Storage(service.url, "id", "key")
+
+    with pytest.raises(s3.StorageError, match="503"):
+        storage.get(s3.Version("bucket", "name", "1", 1))
+
+    assert len(service.requests) == 4
+
+
+def test_host_15_no_connection_is_tried_again(waits: list[float]) -> None:
+    storage = s3.Storage("http://127.0.0.1:1", "id", "key")
+
+    with pytest.raises(s3.StorageError, match="cannot be reached"):
+        storage.versions("bucket", "")
+
+    assert len(waits) == 3
+
+
+def test_host_15_a_refusal_is_not_tried_again(
+    service: Service, waits: list[float]
+) -> None:
+    service.answers = [403]
+
+    with pytest.raises(s3.StorageError, match="403"):
+        s3.Storage(service.url, "id", "key").put("bucket", "name", b"data")
+
+    assert len(service.requests) == 1
+
+
+def test_host_15_the_ok_holds_no_data(service: Service) -> None:
+    assert backup.ping(f"{service.url}/ping")
+
+    assert service.requests == [("GET", "/ping", b"")]
+
+
+@pytest.mark.parametrize("answers", [[404], [302], [500] * 4])
+def test_host_15_a_ping_that_fails_does_not_show_its_address(
+    service: Service,
+    waits: list[float],
+    capsys: pytest.CaptureFixture[str],
+    answers: list[int],
+) -> None:
+    service.answers = list(answers)
+
+    assert not backup.ping(f"{service.url}/very-private-path")
+
+    assert "private" not in capsys.readouterr().out
+    # A redirect is not followed, to not give the address away.
+    assert {path for _, path, _ in service.requests} == {"/very-private-path"}
+
+
+@pytest.mark.parametrize("url", ["very-private", "http://[very-private", "x:private"])
+def test_host_15_a_broken_ping_address_is_not_shown(
+    url: str, waits: list[float], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert not backup.ping(url)
+
+    assert "private" not in capsys.readouterr().out
+
+
+def configured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    monkeypatch.setenv(backup.CONFIG_SETTING, str(tmp_path / "etc" / "backup.json"))
+    backup.save_config(
+        backup.Config(
+            "http://127.0.0.1:1",
+            "daily",
+            "monthly",
+            "id",
+            "key",
+            "age1",
+            f"{url}/ok",
+            f"{url}/failed",
+        )
+    )
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="only on a server")
+def test_host_15_a_backup_that_hangs_ends_and_reports_failed(
+    service: Service, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configured(tmp_path, monkeypatch, service.url)
+    monkeypatch.setattr(backup, "LIMIT_SECONDS", 1)
+    monkeypatch.setattr(backup, "snapshot", lambda _docker: time.sleep(30))
+    started = time.monotonic()
+
+    with pytest.raises(SystemExit) as end:
+        backup.now(False)
+
+    assert end.value.code == 1
+    assert time.monotonic() - started < 10
+    assert service.requests == [("GET", "/failed", b"")]
+
+
+def test_host_15_an_unexpected_error_reports_failed_without_its_text(
+    service: Service,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configured(tmp_path, monkeypatch, service.url)
+
+    def explode(_docker: bool) -> bytes:
+        raise ValueError("very-private")
+
+    monkeypatch.setattr(backup, "snapshot", explode)
+
+    with pytest.raises(SystemExit):
+        backup.now(False)
+
+    assert service.requests == [("GET", "/failed", b"")]
+    assert "private" not in capsys.readouterr().out
+
+
+def test_host_15_without_configuration_it_says_so_and_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(backup.CONFIG_SETTING, str(tmp_path / "backup.json"))
+
+    with pytest.raises(SystemExit) as end:
+        backup.now(False)
+
+    assert "NO BACKUP is configured" in str(end.value.code)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="rights of files")
+def test_host_13_only_the_owner_can_read_the_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configured(tmp_path, monkeypatch, "http://127.0.0.1:1")
+    file = tmp_path / "etc" / "backup.json"
+
+    assert stat.S_IMODE(file.stat().st_mode) == 0o600
+    assert stat.S_IMODE(file.parent.stat().st_mode) == 0o700
+    assert json.loads(file.read_text())["application_key"] == "key"
+
+
+# HOST-16: put a backup back.
+
+
+@pytest.fixture
+def old_backup(tmp_path: Path) -> bytes:
+    return database_file.snapshot(database(tmp_path / "old.db", "from the backup"))
+
+
+def test_host_16_the_app_has_the_data_of_the_backup(
+    tmp_path: Path, clock: Clock
+) -> None:
+    source = tmp_path / "source.db"
+    with logged_in(source, clock, PASSPHRASE) as client:
+        exercise = add_exercise(client)
+        assert log(client, exercise, note="aus der Sicherung").status_code == 201
+        wanted = history(client, exercise)
+    data = database_file.snapshot(source)
+    target = tmp_path / "target.db"
+    with logged_in(target, clock, OTHER_PHRASE) as client:
+        add_exercise(client, "Rudern")
+
+        database_file.replace(target, data)
+
+        # All devices have to log in again, and the password is the backup's.
+        assert client.get("/api/exercises").status_code == 401
+        old = client.post("/api/login", json={"password": OTHER_PHRASE})
+        assert old.status_code == 401
+        new = client.post("/api/login", json={"password": PASSPHRASE})
+        assert new.status_code == 204
+        assert client.get("/api/exercises").json() == [exercise]
+        assert history(client, exercise) == wanted
+
+
+def logged_in(path: Path, clock: Clock, phrase: str) -> TestClient:
+    app = create_app(db_path=path, clock=clock)
+    with db.connect(path) as conn:
+        login.set_password(conn, phrase)
+    client = TestClient(app, base_url="http://127.0.0.1")
+    assert client.post("/api/login", json={"password": phrase}).status_code == 204
+    return client
+
+
+def test_host_16_counted_wrong_passwords_of_the_backup_do_not_come_back(
+    tmp_path: Path,
+) -> None:
+    source = database(tmp_path / "source.db")
+    with db.connect(source) as conn:
+        conn.execute("UPDATE login SET failures = 9, blocked_until = 9999999999")
+    target = database(tmp_path / "target.db")
+
+    database_file.replace(target, database_file.snapshot(source))
+
+    with db.connect(target) as conn:
+        row = conn.execute("SELECT failures, blocked_until FROM login").fetchone()
+    assert tuple(row) == (0, 0)
+
+
+def test_host_16_the_data_that_was_there_is_kept_as_a_file(
+    tmp_path: Path, old_backup: bytes
+) -> None:
+    target = database(tmp_path / "app.db", "only here", phrase=OTHER_PHRASE)
+    before = contents(target)
+
+    kept = database_file.replace(target, old_backup)
+
+    assert kept is not None and kept_files(target) == [kept]
+    assert contents(kept) == before
+    assert names(target) == ["from the backup"]
+    if sys.platform != "win32":
+        assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+    # And it can be put back in turn.
+    database_file.replace(target, kept.read_bytes())
+
+    assert names(target) == ["only here"]
+    assert len(kept_files(target)) == 2
+
+
+def test_host_16_into_a_place_without_data(tmp_path: Path, old_backup: bytes) -> None:
+    target = tmp_path / "new" / "app.db"
+
+    assert database_file.replace(target, old_backup) is None
+
+    assert names(target) == ["from the backup"]
+    assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("what", DAMAGE)
+def test_host_16_damaged_or_newer_data_changes_nothing(
+    tmp_path: Path, old_backup: bytes, what: str
+) -> None:
+    target = database(tmp_path / "app.db", "only here")
+    before = target.read_bytes(), sorted(tmp_path.iterdir())
+
+    with pytest.raises(database_file.Refused) as refused:
+        database_file.replace(target, broken(old_backup, what))
+
+    assert (target.read_bytes(), sorted(tmp_path.iterdir())) == before
+    if what == "newer schema":
+        assert "newer version of the app" in str(refused.value)
+
+
+def test_host_16_a_backup_with_an_older_schema_is_brought_up_to_date(
+    tmp_path: Path,
+) -> None:
+    older = tmp_path / "older.db"
+    with closing(sqlite3.connect(older, isolation_level=None)) as conn:
+        for statement in db.MIGRATIONS[0]:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 1")
+        conn.execute("INSERT INTO exercise (name, name_key) VALUES ('alt', 'alt')")
+    target = database(tmp_path / "app.db", "only here")
+
+    database_file.replace(target, older.read_bytes())
+
+    assert names(target) == ["alt"]
+    with db.connect(target) as conn:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        conn.execute("SELECT * FROM body_weight, session").fetchall()
+    assert version == len(db.MIGRATIONS)
+
+
+def test_host_16_a_damaged_database_is_kept_as_it_is_and_replaced(
+    tmp_path: Path, old_backup: bytes
+) -> None:
+    target = tmp_path / "app.db"
+    target.write_bytes(b"not a database any more" * 500)
+    (tmp_path / "app.db-journal").write_bytes(b"its journal")
+
+    kept = database_file.replace(target, old_backup)
+
+    assert kept is not None
+    assert kept.read_bytes() == b"not a database any more" * 500
+    assert names(target) == ["from the backup"]
+    assert not (tmp_path / "app.db-journal").exists()
+
+
+def test_host_16_nothing_can_be_saved_between_keeping_and_replacing(
+    tmp_path: Path, old_backup: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = database(tmp_path / "app.db")
+    write = database_file._write
+    tried: list[str] = []
+
+    def save_meanwhile(file: Path, data: bytes) -> None:
+        try:
+            with closing(sqlite3.connect(target, timeout=0)) as other, other:
+                other.execute("INSERT INTO exercise (name, name_key) VALUES (1, 1)")
+        except sqlite3.OperationalError as error:
+            tried.append(str(error))
+        write(file, data)
+
+    monkeypatch.setattr(database_file, "_write", save_meanwhile)
+
+    database_file.replace(target, old_backup)
+
+    assert tried == ["database is locked"]
+    assert names(target) == ["from the backup"]
+
+
+class Stopped(BaseException):
+    """As if the program had been stopped at this point."""
+
+
+@pytest.mark.parametrize("point", ["fsync", "replace"])
+def test_host_16_an_interruption_leaves_the_data_and_no_readable_rest(
+    tmp_path: Path, old_backup: bytes, monkeypatch: pytest.MonkeyPatch, point: str
+) -> None:
+    target = database(tmp_path / "app.db", "only here")
+    before = contents(target)
+
+    def stop(*_: object) -> None:
+        raise Stopped
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, point, stop)
+        with pytest.raises(Stopped):
+            database_file.replace(target, old_backup)
+
+    assert contents(target) == before
+    # The next backup removes the half written file, and so does a restore.
+    database_file.snapshot(target)
+    assert {x.name for x in tmp_path.glob("app.db*")} == {"app.db"}
+
+
+def test_host_16_half_a_transfer_is_not_used(tmp_path: Path, old_backup: bytes) -> None:
+    stream = database_file.framed(old_backup)
+
+    for piece in (stream[:-1], stream[:10], b""):
+        with pytest.raises(SystemExit, match="not arrive completely"):
+            database_file._unframed(piece)
+    assert database_file._unframed(stream) == old_backup
+
+
+def test_host_16_the_commands_take_no_key_as_an_argument(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["backup", "restore", "very-private"])
+
+    with pytest.raises(SystemExit) as end:
+        backup.main()
+
+    assert "very-private" not in str(end.value.code)
+
+
+# HOST-13.
+
+
+@pytest.mark.parametrize(
+    ("typed", "message"),
+    [
+        ("AGE-SECRET-KEY-1QQQ", "SECRET key"),
+        ("age-secret-key-1qqq", "SECRET key"),
+        ("age1pq1qqqq", "post-quantum"),
+        ("ssh-ed25519 AAAA", "starts with age1"),
+    ],
+)
+def test_host_13_only_a_public_key_of_age_is_taken(typed: str, message: str) -> None:
+    with pytest.raises(SystemExit, match=message):
+        backup._public_key(typed)
+
+
+# HOST-14: the region.
+
+
+def test_host_14_only_the_region_eu_of_backblaze() -> None:
+    eu = "s3.eu-central-003.backblazeb2.com"
+
+    assert backup._endpoint(eu) == f"https://{eu}"
+    assert s3.Storage(f"https://{eu}", "id", "key").region == "eu-central-003"
+    for wrong in ("s3.us-west-004.backblazeb2.com", "http://example.com", f"{eu}/x"):
+        with pytest.raises(SystemExit):
+            backup._endpoint(wrong)
