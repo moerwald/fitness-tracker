@@ -60,7 +60,8 @@ export function createTracker() {
     turn: 0, // of reload(), so that only the latest one counts
 
     init() {
-      api.onLoggedOut((error) => this.lock(error));
+      api.onLoggedOut((error, action) => this.lock(error, action));
+      this.listenToTabs();
       setInterval(() => this.followDay(), 10000);
       this.run(() => this.reload());
     },
@@ -249,8 +250,12 @@ export function createTracker() {
     onVisibility() {
       if (document.visibilityState !== 'visible') return;
       this.followDay();
-      // The password is asked for: the next request comes after it.
-      if (this.busy || this.access === 'out' || this.access === 'setup') return;
+      // Locked: only whether the device has been logged in again elsewhere.
+      if (this.access === 'out' || this.access === 'setup') {
+        this.enterIfLoggedIn();
+        return;
+      }
+      if (this.busy) return;
       // Not through run(): this must not block or swallow what the user does.
       if (this.missing) this.reload();
       // Logged out elsewhere meanwhile: then nothing is shown anymore.

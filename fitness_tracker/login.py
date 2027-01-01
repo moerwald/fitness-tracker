@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from fitness_tracker.dependencies import Connect, Database, Now
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
@@ -126,30 +127,43 @@ def _wait(seconds: float) -> str:
     return f"{minutes} Minute{'' if minutes == 1 else 'n'}"
 
 
+# In SQL: the waiting time after so many wrong passwords in a row.
+_DELAY_AFTER = "min(:first * (1 << max(0, min({} - :free, 16))), :longest)"
+_DELAY = _DELAY_AFTER.format("failures")
+_NEXT_DELAY = _DELAY_AFTER.format("failures + 1")
+
+
 def _count_attempt(connect: Connect, now: float) -> tuple[str, float]:
     """Counts the attempt as a wrong one before the password is checked, so that
     many requests at the same moment get no more checks than one after another
     (LOGIN-4). Returns the stored hash and until when the next attempt has to
     wait. Raises if this one has to wait or no password is set."""
+    values = {
+        "now": now,
+        "free": FREE_FAILURES,
+        "first": FIRST_WAIT,
+        "longest": LONGEST_WAIT,
+    }
     with connect() as conn:
+        # The server's clock was ahead when the waiting time began: it lasts no
+        # longer than it was meant to, counted from now. It only gets shorter.
+        conn.execute(
+            f"UPDATE login SET blocked_until = :now + {_DELAY}"
+            f" WHERE blocked_until > :now + {_DELAY}",
+            values,
+        )
         # One statement: no other request can come between reading and counting.
         rows = conn.execute(
-            """
+            f"""
             UPDATE login SET
                 failures = failures + 1,
                 blocked_until = CASE WHEN failures + 1 < :free THEN 0
-                    ELSE :now + min(:first * (1 << min(failures + 1 - :free, 16)),
-                                    :longest)
+                    ELSE :now + {_NEXT_DELAY}
                 END
             WHERE blocked_until <= :now
             RETURNING password_hash, blocked_until
             """,
-            {
-                "now": now,
-                "free": FREE_FAILURES,
-                "first": FIRST_WAIT,
-                "longest": LONGEST_WAIT,
-            },
+            values,
         ).fetchall()
         if rows:
             return rows[0]["password_hash"], rows[0]["blocked_until"]
@@ -210,11 +224,17 @@ def create_session(
 
 def _visit(conn: sqlite3.Connection, token: str, now: float) -> Session | None:
     token_hash = _digest(token)
-    rows = conn.execute(
+    query = (
         # Without a password nobody gets in (LOGIN-9).
-        "SELECT last_seen, secure FROM session, login WHERE token_hash = ?",
-        (token_hash,),
-    ).fetchall()
+        "SELECT last_seen, secure, (SELECT max(last_seen) FROM session) AS newest"
+        " FROM session, login WHERE token_hash = ?"
+    )
+    rows = conn.execute(query, (token_hash,)).fetchall()
+    if rows and rows[0]["newest"] > now:
+        # The server's clock was ahead. No session, also not an unused one, lasts
+        # longer than 90 days from now.
+        conn.execute("UPDATE session SET last_seen = ? WHERE last_seen > ?", (now, now))
+        rows = conn.execute(query, (token_hash,)).fetchall()
     if not rows:
         return None
     age = now - rows[0]["last_seen"]
@@ -248,7 +268,13 @@ def _from_another_site(request: Request) -> bool:
         return site not in ("same-origin", "none")
     # Older browsers. Programs send neither header, and have no cookie to misuse.
     origin = request.headers.get("origin")
-    return origin is not None and urlsplit(origin).netloc != request.headers.get("host")
+    if origin is None:
+        return False
+    try:
+        host = urlsplit(origin).netloc
+    except ValueError:  # such as "http://["
+        return True
+    return host != request.headers.get("host")
 
 
 def refuse(request: Request) -> Response | None:
@@ -272,6 +298,20 @@ def refuse(request: Request) -> Response | None:
     message = NOT_SET_UP if missing else NOT_LOGGED_IN
     body = Refusal(message=message, password_missing=missing)
     return JSONResponse(body.model_dump(), 401)
+
+
+class OnlyHttp:
+    """refuse() sees HTTP requests only. Everything else, such as a WebSocket, is
+    refused here, also a route that is added later (LOGIN-1)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "lifespan"):
+            await self.app(scope, receive, send)
+        elif scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
 
 
 # The cookie.

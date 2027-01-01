@@ -58,6 +58,7 @@ def create_app(
     # For the dependencies in dependencies.py.
     app.state.connect = partial(db.connect, path)
     app.state.clock = clock
+    app.add_middleware(login.OnlyHttp)
 
     @app.middleware("http")
     async def protect(request: Request, call_next: RequestResponseEndpoint) -> Response:

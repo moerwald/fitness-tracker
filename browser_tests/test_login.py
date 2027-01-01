@@ -5,6 +5,8 @@ Only the test of LOGIN-6 logs out all devices. The others log in for themselves,
 or only forget their own cookie.
 """
 
+import uuid
+
 from playwright.sync_api import Cookie, Locator, Page, expect
 
 from browser_tests.test_body_weight import (
@@ -39,7 +41,22 @@ def select_new_exercise(page: Page) -> str:
     return name
 
 
-def test_login_1_and_2_only_the_password_is_asked_for(page: Page) -> None:
+def stored_exercise(page: Page, base_url: str) -> str:
+    """Made by another device, before this page has logged in."""
+    browser = page.context.browser
+    assert browser
+    context = browser.new_context(base_url=base_url)
+    assert context.request.post("/api/login", data={"password": TEST_PASSPHRASE}).ok
+    name = f"Vorhanden {uuid.uuid4().hex[:8]}"
+    assert context.request.post("/api/exercises", data={"name": name}).ok
+    context.close()
+    return name
+
+
+def test_login_1_and_2_only_the_password_is_asked_for(
+    page: Page, base_url: str
+) -> None:
+    name = stored_exercise(page, base_url)
     waiting = hold(page, "**/api/exercises")
     page.goto("/")
     # Nothing of the app before the server has answered.
@@ -50,6 +67,7 @@ def test_login_1_and_2_only_the_password_is_asked_for(page: Page) -> None:
 
     expect(password(page)).to_have_attribute("autocomplete", "current-password")
     expect(password(page)).to_have_attribute("type", "password")
+    expect(password(page)).to_be_focused()
     # All that can be used: the field and the button.
     expect(page.locator("input:visible:not([name=username])")).to_have_count(1)
     expect(page.get_by_role("button")).to_have_text(["Anmelden"])
@@ -58,11 +76,21 @@ def test_login_1_and_2_only_the_password_is_asked_for(page: Page) -> None:
 
     log_in(page, "falsches Passwort")
     expect(page.get_by_role("alert")).to_have_text("Das Passwort ist falsch.")
+    expect(password(page)).to_have_value("")
     expect(page.get_by_role("tab")).to_have_count(0)
 
+    # Without a connection the password stays for the next try.
+    page.route("**/api/login", lambda route: route.abort())
     log_in(page)
+    expect(page.get_by_role("alert")).to_have_text("Keine Verbindung zum Server.")
+    expect(password(page)).to_have_value(TEST_PASSPHRASE)
+    page.unroute("**/api/login")
+
+    button(page, "Anmelden").click()
     expect(page.get_by_role("tab", name="Training")).to_be_visible()
     expect(password(page)).to_be_hidden()
+    # What is stored is loaded now.
+    expect(page.locator("#panel-training option", has_text=name)).to_have_count(1)
 
 
 def test_login_5_logging_out_asks_about_input_and_leaves_no_data(page: Page) -> None:
@@ -84,8 +112,29 @@ def test_login_5_logging_out_asks_about_input_and_leaves_no_data(page: Page) -> 
     weight_input(page).fill("")
     tab(page, "Training")
 
-    # Input in the workout.
+    # A name for a new exercise, and a changed name.
+    page.get_by_label("Neue Übung").fill("Rudern")
+    button(page, "Abmelden").click()
+    expect(dialog(page)).to_contain_text("verwerfen")
+    answer(page, "Nein")
+    page.get_by_label("Neue Übung").fill("")
+    button(page, "Umbenennen").click()
+    page.get_by_label("Neuer Name").fill(f"{name} eng")
+    button(page, "Abmelden").click()
+    expect(dialog(page)).to_contain_text("verwerfen")
+    answer(page, "Nein")
+    button(page, "Abbrechen").click()
+
+    # Input in the workout. Without a connection it stays, and the page says so.
     sets(page).fill("47,5")
+    page.route("**/api/logout", lambda route: route.abort())
+    button(page, "Abmelden").click()
+    answer(page, "Abmelden")
+    expect(page.locator(".toast")).to_contain_text("Nicht abgemeldet.")
+    expect(sets(page)).to_have_value("47,5")
+    expect(password(page)).to_be_hidden()
+    page.unroute("**/api/logout")
+
     button(page, "Abmelden").click()
     expect(dialog(page)).to_contain_text("verwerfen")
     answer(page, "Abmelden")
@@ -112,6 +161,49 @@ def test_login_5_a_page_from_memory_shows_no_data_after_logging_out(
     expect(app.get_by_role("heading", name=f"Verlauf: {name}")).to_have_count(0)
 
 
+def test_login_5_and_7_other_tabs_hide_their_data_at_once(page: Page) -> None:
+    page.goto("/")
+    log_in(page)
+    expect(page.get_by_role("tab", name="Training")).to_be_visible()
+    name = select_new_exercise(page)
+    clean, typed = page.context.new_page(), page.context.new_page()
+    for other in (clean, typed):
+        other.goto(page.url)
+        other.get_by_role("combobox", name="Übung", exact=True).select_option(
+            label=name
+        )
+        expect(sets(other)).to_have_value("40")
+    sets(typed).fill("47,5")
+
+    button(page, "Abmelden").click()
+
+    for other in (clean, typed):
+        expect(password(other)).to_be_visible()
+        expect(other.get_by_role("heading", name=f"Verlauf: {name}")).to_have_count(0)
+    # Nothing of the tab without input stays in the page.
+    expect(clean.locator("option", has_text=name)).to_have_count(0)
+
+    # Logged in again here: the tab with input opens when the user comes back.
+    log_in(page)
+    expect(page.get_by_role("tab", name="Training")).to_be_visible()
+    typed.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(sets(typed)).to_have_value("47,5")
+    expect(password(typed)).to_be_hidden()
+
+
+def test_login_6_with_an_ended_login_it_says_that_nothing_happened(app: Page) -> None:
+    select_new_exercise(app)
+    app.context.clear_cookies()
+    button(app, "Überall abmelden").click()
+    answer(app, "Abmelden")
+
+    log_in(app)
+
+    expect(app.locator(".toast")).to_have_text(
+        "Die letzte Aktion wurde nicht ausgeführt."
+    )
+
+
 def test_login_6_logging_out_everywhere_is_confirmed_first(
     app: Page, stored_session: list[Cookie]
 ) -> None:
@@ -119,6 +211,9 @@ def test_login_6_logging_out_everywhere_is_confirmed_first(
     assert other
     context = other.new_context(base_url=app.url)
     assert context.request.post("/api/login", data={"password": TEST_PASSPHRASE}).ok
+    other_tab = app.context.new_page()
+    other_tab.goto(app.url)
+    expect(other_tab.get_by_role("tab", name="Training")).to_be_visible()
     try:
         button(app, "Überall abmelden").click()
         expect(dialog(app)).to_contain_text("allen Geräten")
@@ -129,6 +224,7 @@ def test_login_6_logging_out_everywhere_is_confirmed_first(
         answer(app, "Abmelden")
 
         expect(password(app)).to_be_visible()
+        expect(password(other_tab)).to_be_visible()  # the tabs of this browser
         assert context.request.get("/api/exercises").status == 401
     finally:
         stored_session.clear()
@@ -147,6 +243,7 @@ def test_login_7_input_stays_when_the_login_has_ended(app: Page) -> None:
     button(app, "Training speichern").click()
 
     expect(password(app)).to_be_visible()
+    expect(password(app)).to_be_focused()
     expect(app.get_by_role("tab")).to_have_count(0)
     expect(app.get_by_role("heading", name=f"Verlauf: {name}")).to_have_count(0)
     log_in(app)
@@ -167,6 +264,8 @@ def test_login_7_loading_asks_for_the_password_and_closes_a_question(
     sets(app).fill("47,5")
     button(app, "Übung löschen").click()
     expect(dialog(app)).to_be_visible()
+    app.evaluate("scrollTo(0, 200)")
+    assert app.evaluate("scrollY") == 200
 
     app.context.clear_cookies()
     app.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -176,6 +275,9 @@ def test_login_7_loading_asks_for_the_password_and_closes_a_question(
     log_in(app)
     expect(sets(app)).to_have_value("47,5")
     expect(app.get_by_role("article")).to_have_count(1)
+    app.wait_for_function("scrollY === 200")  # where the page was
+    # Nothing that the user did was refused.
+    expect(app.locator(".toast")).to_be_hidden()
 
 
 def test_login_7_a_refusal_that_arrives_after_the_new_login(app: Page) -> None:

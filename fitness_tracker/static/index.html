@@ -36,7 +36,9 @@
   </template>
 
   <!-- Always in the page, so that the password manager finds it. -->
-  <form class="card stack" method="post" novalidate x-show="access === 'out'" @submit.prevent="logIn()">
+  <!-- A class and not x-show, which shows an element only a moment later: the
+       field gets the focus and the page its scroll position right away. -->
+  <form class="card stack" method="post" novalidate :class="{ hidden: access !== 'out' }" @submit.prevent="logIn()">
     <!-- A password manager stores a name with each password. -->
     <input class="offscreen" type="text" name="username" autocomplete="username" value="Fitness-Tracker"
            readonly tabindex="-1" aria-hidden="true">
@@ -58,7 +60,7 @@
 
   <!-- All that shows data or input. Hidden without a login, not removed: the
        input stays (LOGIN-7). -->
-  <div x-show="access === 'in'">
+  <div :class="{ hidden: access !== 'in' }">
   <div class="tabs" role="tablist" aria-label="Ansicht"
        @keydown.left.prevent="otherTab()" @keydown.right.prevent="otherTab()">
     <button type="button" role="tab" id="tab-training" aria-controls="panel-training"

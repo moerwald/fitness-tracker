@@ -2,6 +2,7 @@
 browser_tests/test_login.py."""
 
 import hashlib
+import io
 import json
 import os
 import pty
@@ -13,12 +14,14 @@ import sys
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from helpers import PASSPHRASE, Clock, add_exercise, assert_error, history, log
@@ -30,6 +33,7 @@ from fitness_tracker.db import MIGRATIONS
 
 PROJECT = Path(__file__).parent.parent
 NEW_PASSPHRASE = "Kurzhantel auf dem Balkon"
+REAL_SCRYPT = login.SCRYPT  # before the fixture makes it cheap
 WRONG = "Das Passwort ist falsch."
 # The answers that may be stored by nothing but the page and its files.
 PAGE = ("/", "/static")
@@ -56,15 +60,22 @@ def browser(app: FastAPI, base_url: str = "http://127.0.0.1") -> TestClient:
 def command(
     db_path: Path, entered: str, *args: str
 ) -> subprocess.CompletedProcess[str]:
-    """The command for the password, as a script or the pipeline runs it."""
-    return subprocess.run(
-        [sys.executable, "-m", "fitness_tracker.set_password", "--stdin", *args],
-        input=f"{entered}\n",
-        capture_output=True,
-        text=True,
-        cwd=PROJECT,
-        env={**os.environ, "FITNESS_TRACKER_DB": str(db_path)},
-    )
+    """The command for the password, as a script or the pipeline runs it. In this
+    process, which is quicker. The tests with a terminal, another encoding or the
+    real hash run it as a program of its own."""
+    out, errors = io.StringIO(), io.StringIO()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("sys.argv", ["set_password", "--stdin", *args])
+        patch.setattr("sys.stdin", io.StringIO(f"{entered}\n"))
+        patch.setenv("FITNESS_TRACKER_DB", str(db_path))
+        code = 0
+        with redirect_stdout(out), redirect_stderr(errors):
+            try:
+                set_password.main()
+            except SystemExit as exit:
+                print(exit.code, file=errors)
+                code = 1
+    return subprocess.CompletedProcess([], code, out.getvalue(), errors.getvalue())
 
 
 def enter(client: TestClient, entered: object, **headers: str) -> Response:
@@ -156,6 +167,31 @@ def test_login_1_a_feature_that_is_added_later_is_locked_too(
     assert device.post("/export").status_code == 401
     assert reached == []
     assert logged_in(device).get("/api/new-feature").json() == "geheim"
+
+
+@pytest.mark.parametrize("with_login", [False, True])
+def test_login_1_a_websocket_that_is_added_later_gets_nothing(
+    app: FastAPI, with_login: bool
+) -> None:
+    """The login is checked for HTTP only, so there is no other way in."""
+    reached: list[str] = []
+
+    @app.websocket("/api/live")
+    async def live(socket: WebSocket) -> None:
+        reached.append("live")
+        await socket.accept()
+        await socket.send_text("geheim")
+        await socket.close()
+
+    device = logged_in(browser(app)) if with_login else browser(app)
+
+    with (
+        pytest.raises(WebSocketDisconnect),
+        device.websocket_connect("/api/live", headers={"host": "127.0.0.1"}) as socket,
+    ):
+        socket.receive_text()
+
+    assert reached == []
 
 
 @pytest.mark.parametrize(
@@ -350,6 +386,21 @@ def test_login_3_the_browser_keeps_the_cookie_as_long(
         assert "Secure" not in cookie  # over http, or the browser would drop it
 
 
+def test_login_3_a_server_clock_that_was_ahead_keeps_no_session_longer(
+    app: FastAPI, clock: Clock
+) -> None:
+    right = clock.now
+    clock.now += timedelta(days=3650)
+    used, unused = logged_in(browser(app)), logged_in(browser(app))
+    clock.now = right
+
+    assert is_in(used)  # a clock that is put right logs nobody out
+    clock.now += timedelta(days=90, minutes=2)
+
+    assert not is_in(unused)
+    assert not is_in(used)
+
+
 def test_login_3_still_logged_in_after_a_restart(
     device: TestClient, db_path: Path, clock: Clock
 ) -> None:
@@ -462,6 +513,39 @@ def test_login_4_the_waiting_time_doubles_up_to_an_hour(
     assert_error(wrong(device), " 1 Minute", 401)
 
 
+@pytest.mark.parametrize(("failures", "minutes"), [(5, 1), (8, 8), (11, 60), (14, 60)])
+def test_login_4_a_server_clock_that_was_ahead_makes_nobody_wait_longer(
+    app: FastAPI,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: int,
+    minutes: int,
+) -> None:
+    clock.now += timedelta(days=3650)
+    wrong(browser(app), 5)
+    for _ in range(failures - 5):
+        clock.now += timedelta(hours=1)
+        wrong(browser(app))
+    clock.now -= timedelta(days=3650)  # the clock is put right
+    right = clock.now
+    checks = count_checks(monkeypatch)
+
+    def guess(number: int) -> Response:
+        return enter(browser(app), f"geraten {number}")
+
+    with ThreadPoolExecutor(20) as pool:
+        answers = list(pool.map(guess, range(20)))
+
+    # The waiting time is not skipped, and it is the one of that many failures.
+    assert {answer.status_code for answer in answers} == {429}
+    assert {answer.headers["retry-after"] for answer in answers} == {str(minutes * 60)}
+    assert checks == []
+    clock.now = right + timedelta(minutes=minutes, seconds=-1)
+    assert enter(browser(app), PASSPHRASE).status_code == 429
+    clock.now = right + timedelta(minutes=minutes)
+    assert enter(browser(app), PASSPHRASE).status_code == 204
+
+
 def test_login_4_logged_in_devices_are_not_affected(app: FastAPI) -> None:
     mine = logged_in(browser(app))
 
@@ -482,8 +566,11 @@ def test_login_4_a_restart_does_not_end_the_waiting_time(
 
 
 def test_login_4_100_guesses_at_once_get_5_checks(
-    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI, db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A slow check, as the real one is: only then can guesses overtake each other.
+    monkeypatch.setattr(login, "SCRYPT", REAL_SCRYPT)
+    assert command(db_path, PASSPHRASE).returncode == 0
     checks = count_checks(monkeypatch)
     start = threading.Barrier(100)
 
@@ -737,6 +824,55 @@ def test_login_8_the_password_is_in_no_file_log_or_answer(
     assert PASSPHRASE.encode() not in db_path.read_bytes()
 
 
+def test_login_8_the_command_stores_a_slow_hash(app: FastAPI, db_path: Path) -> None:
+    """The real program, without what the tests make cheap."""
+    result = subprocess.run(
+        [sys.executable, "-m", "fitness_tracker.set_password", "--stdin"],
+        input=f"{NEW_PASSPHRASE}\n",
+        capture_output=True,
+        text=True,
+        cwd=PROJECT,
+        env={**os.environ, "FITNESS_TRACKER_DB": str(db_path)},
+    )
+
+    assert result.returncode == 0, result.stderr
+    [(stored,)] = rows(db_path, "SELECT password_hash FROM login")
+    kind, n, r, p, salt, digest = stored.split("$")
+    assert (kind, int(n), int(r), int(p)) == ("scrypt", 2**15, 8, 3)  # 32 MiB
+    assert len(bytes.fromhex(salt)) == 16
+    assert len(bytes.fromhex(digest)) == 32
+    assert enter(browser(app), NEW_PASSPHRASE).status_code == 204
+
+
+@pytest.mark.parametrize("state", ["busy", "no database", "no folder"])
+def test_login_8_a_database_that_cannot_be_used_changes_nothing(
+    app: FastAPI,
+    db_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    (tmp_path / "file").write_text("not a database, and no folder either")
+    path = {
+        "busy": db_path,
+        "no database": tmp_path / "file",
+        "no folder": tmp_path / "file" / "test.db",
+    }[state]
+    # Not to wait 5 seconds for the busy one.
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0.05))
+    before = db_path.read_bytes()
+    other = sqlite3.connect(db_path, isolation_level=None)
+    if state == "busy":
+        other.execute("BEGIN IMMEDIATE")
+
+    result = command(path, NEW_PASSPHRASE)
+    other.close()
+
+    assert result.returncode == 1
+    assert "cannot be used" in result.stderr and "Nothing changed" in result.stderr
+    assert db_path.read_bytes() == before
+
+
 def test_login_8_the_same_password_is_stored_differently_each_time(
     app: FastAPI, db_path: Path
 ) -> None:
@@ -860,6 +996,7 @@ OTHER_SITES: list[dict[str, str]] = [
     {"Origin": "http://127.0.0.1:9999"},
     {"Origin": "https://example.com"},
     {"Origin": "null"},
+    {"Origin": "http://["},  # cannot be read
 ]
 
 

@@ -59,16 +59,23 @@ import { setServerTime } from './dates.js';
 
 const LOGIN = '/api/login';
 
-let onRefused = (/** @type {ApiError} */ _error) => {};
+let onRefused = (/** @type {ApiError} */ _error, /** @type {boolean} */ _action) => {};
 let logins = 0; // so far in this page
 
 /**
- * Called when the server refuses a request because the login has ended.
+ * Called when the server refuses a request because the login has ended. `action`:
+ * the request would have changed something.
  *
- * @param {(error: ApiError) => void} callback
+ * @param {(error: ApiError, action: boolean) => void} callback
  */
 export function onLoggedOut(callback) {
   onRefused = callback;
+}
+
+// The device has been logged in again: a request that was sent before this and
+// is refused is sent once more.
+export function noteLogin() {
+  logins += 1;
 }
 
 /**
@@ -104,7 +111,7 @@ async function api(method, url, body) {
   if (response.status === 401 && url !== LOGIN) {
     // Sent before the last login, and refused, so nothing is stored: once more.
     if (login !== logins) return api(method, url, body);
-    onRefused(data);
+    onRefused(data, method !== 'GET');
   }
   if (!response.ok) throw { ...data, status: response.status };
   return data;
@@ -116,7 +123,7 @@ async function api(method, url, body) {
 /** @param {string} password */
 export async function logIn(password) {
   await api('POST', LOGIN, { password });
-  logins += 1;
+  noteLogin();
 }
 
 /** @returns {Promise<null>} */

@@ -47,6 +47,10 @@ If you use another database file (`FITNESS_TRACKER_DB`), set the variable for th
 
 For scripts, `--stdin` reads the password from the first line of standard input. Do not write the password into the command itself: it would stay in the history of your command line.
 
+## A lost phone
+
+The app stays logged in on the phone, so the phone's own lock is the real protection. If you lose it, log out all devices: tap "Überall abmelden" on another device, or run the password command on the server. Make sure that you can reach the server without the phone, for example without a key or a code that only the phone has.
+
 ## Data
 
 All data is in one SQLite file, `data/fitness-tracker.db`. To use another file, set the environment variable `FITNESS_TRACKER_DB` to its path.

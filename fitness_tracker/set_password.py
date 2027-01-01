@@ -9,6 +9,7 @@ in the history and show in the list of processes.
 """
 
 import getpass
+import sqlite3
 import sys
 import warnings
 
@@ -49,12 +50,15 @@ def main() -> None:
         sys.exit(__doc__)
     password = _from_stdin() if sys.argv[1:] else _ask()
     path = db.path_from_env()
-    db.migrate(path)
     try:
+        db.migrate(path)
         with db.connect(path) as conn:
             set_password(conn, password)
     except ValueError as error:
         sys.exit(f"{error} Nothing changed.")
+    # Busy, not a database, no rights to it, or from a newer version of the app.
+    except (sqlite3.Error, OSError, RuntimeError) as error:
+        sys.exit(f"The database {path} cannot be used: {error}. Nothing changed.")
     print(f"The password is set in {path}. All devices are logged out.")
 
 

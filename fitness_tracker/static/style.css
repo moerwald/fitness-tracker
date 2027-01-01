@@ -24,7 +24,7 @@
 }
 
 * { box-sizing: border-box; }
-[x-cloak] { display: none !important; }
+[x-cloak], .hidden { display: none !important; }
 
 body {
   margin: 0;
