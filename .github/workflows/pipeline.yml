@@ -70,6 +70,15 @@ jobs:
         run: npm run typecheck
       - name: JavaScript, CSS and HTML lint
         run: npm run lint
+      # Pinned by digest, like the images in the Dockerfile. Updated by hand.
+      - name: Shell script lint (ShellCheck 0.12.0)
+        env:
+          SHELLCHECK: koalaman/shellcheck@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f
+        run: |
+          check() { docker run --rm --network none -v "$PWD:/mnt:ro" "$SHELLCHECK" "$@"; }
+          check -x server/*.sh
+          # The older scripts split a variable into options on purpose.
+          check --severity=warning ci/*.sh
 
   backend-tests:
     if: github.event_name != 'schedule'
@@ -120,6 +129,31 @@ jobs:
       - run: docker load --input image.tar.gz
       - name: Start, check and replace the container
         run: python3 ci/container.py check
+      # HOST-11: in a throwaway Ubuntu, with fakes for Docker, Tailscale and ufw.
+      # On both LTS releases that the script takes, at the same time.
+      - name: Test the scripts of the server (Ubuntu 24.04 and 26.04)
+        run: |
+          server_test() { # release
+            docker build --quiet --tag "server-test-$1" --build-arg "RELEASE=$1" \
+              --file ci/server_test.Dockerfile ci &&
+              docker run --rm --network none -v "$PWD:/repo:ro" "server-test-$1" \
+                python3 /repo/ci/server_test.py
+          }
+          server_test noble > "$RUNNER_TEMP/noble.log" 2>&1 &
+          noble=$!
+          server_test resolute > "$RUNNER_TEMP/resolute.log" 2>&1 &
+          resolute=$!
+          noble_result=0
+          wait "$noble" || noble_result=$?
+          resolute_result=0
+          wait "$resolute" || resolute_result=$?
+          for release in noble resolute; do
+            echo "::group::$release"
+            cat "$RUNNER_TEMP/$release.log"
+            echo "::endgroup::"
+          done
+          echo "noble: $noble_result, resolute: $resolute_result"
+          exit $((noble_result || resolute_result))
 
   browser:
     if: github.event_name != 'schedule'

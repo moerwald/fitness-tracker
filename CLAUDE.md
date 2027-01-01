@@ -47,11 +47,13 @@ The user wants these steps for each new feature, in this order. The main session
 2. **Specify** it: numbered rules (such as `TRAINING-1`) in Given / When / Then form, including error cases. Write it together with the user: ask questions, add the answers, show the result, repeat. **Until the user explicitly approves the specification, build nothing:** no code, no tests, no implementation agent.
 3. **Implement** with a new agent on Sonnet (Agent tool, `model: "sonnet"`). It starts without this conversation, so give it the path of the specification and everything else it needs. It writes the code and the backend tests. Each test comes from a rule and names it. If a rule is unclear or missing, it reports that back instead of guessing.
 4. **Code review** with a new agent on Opus (`model: "opus"`): does the code fulfill every rule, does each test check its rule, and are there bugs?
-5. **Security review** with a second, separate agent on Opus (`model: "opus"`). The app will be public on the internet, so check at least login, access to data, input handling and secrets.
+5. **Security review** with a second, separate agent on Opus (`model: "opus"`). The app runs on a server that only the user's own devices reach (ADR 0008), and may get a public address later, so check at least login, access to data, input handling and secrets.
 6. **Fix** confirmed findings with the Sonnet agent, then run the tests and lint. If a finding would change the specification, ask the user first.
 7. **Report** to the user: what was built, what both reviews found, and what is still open.
 
-Both reviewers only report; they do not change code. If a test fails, change the code, not the specification.
+Small features get one combined review: one new agent on Opus does steps 4 and 5 together. Login, access to data, hosting, backup and changes of the database always get both reviews. If it is not clear whether a feature is small, ask the user when the specification is approved.
+
+The reviewers only report; they do not change code. If a test fails, change the code, not the specification.
 
 ## Roadmap
 
@@ -82,6 +84,8 @@ npm ci && npm run lint                                                          
 npm run typecheck                                                                   # JavaScript type check
 docker compose up --build -d                                                        # run in Docker, with the data on a volume
 docker build -t fitness-tracker . && python3 ci/container.py check                  # check the container
+docker build -t server-test -f ci/server_test.Dockerfile ci                          # test the server scripts:
+docker run --rm --network none -v "$PWD:/repo:ro" server-test python3 /repo/ci/server_test.py
 python3 ci/container.py start                                                       # test app for the browser tests (stop: ... stop)
 uv run python -m fitness_tracker.set_password                                       # set or change the password
 uv run --group browser pytest browser_tests --browser chromium                      # browser tests (iPhone: --browser webkit --device "iPhone 15")
@@ -103,10 +107,11 @@ Server, in `fitness_tracker/`:
 - Every error response is `{"message": <German text>}`, also for framework errors (handlers in `app.py`). The page shows `message` as it is. Raise `ApiError` for new errors.
 - Fetch all rows (`fetchall()`) before you build models from them. A model that refuses a row would otherwise leave the query open, and its lock blocks every later save.
 - Routers use `default_response_class=JSONResponse`: FastAPI's default writes some numbers differently.
-- The app answers only for `ALLOWED_HOSTS` in `app.py` (tests use `base_url="http://127.0.0.1"`), and sends a Content-Security-Policy without inline styles or scripts. The page and its files are sent with `Cache-Control: no-cache`, so that old and new modules never meet.
+- The app answers only for `LOCAL_HOSTS` in `app.py` (tests use `base_url="http://127.0.0.1"`) and for the one name in the setting `FITNESS_TRACKER_HOST`, the address of a server (0007). Behind Tailscale Serve the app sees plain HTTP, so `login.py` makes the cookie `Secure` for that name. It sends a Content-Security-Policy without inline styles or scripts. The page and its files are sent with `Cache-Control: no-cache`, so that old and new modules never meet.
 - `GET /api/exercises/{id}/template` pre-fills the form for a new workout. It and `GET /api/body-weights` send the server time (`X-Server-Time`), so that the page can follow midnight without trusting the clock or time zone of the phone (`berlinDay` in `dates.js`).
 - Each new form has a random `form_id`, unique in the database, so that repeating a save whose answer got lost stores nothing twice.
 - All rules are checked in the server (the limit of 50 sets is repeated in `form.js`). The page sends unreadable input as typed, so that the server rejects it with its German message.
+- `db.py` keeps the database file readable for its owner only (HOST-8).
 - Change the schema only by appending to `MIGRATIONS` in `db.py` (versioned by `PRAGMA user_version`), so that existing data is kept.
 - Exercise names are unique through the `name_key` column (casefolded, NFC), because SQLite ignores only ASCII case.
 
@@ -122,5 +127,12 @@ Page, in `fitness_tracker/static/`, without a build step:
 - Alpine merges nested components: a name in an inner component silently replaces the same name of the tracker. A `form` or `dirty` in the progress component would switch off the protection of unsaved input. A form in the tab "Fortschritt" needs its own component with its own names, as in `weight.js`. `$refs` of an inner component are not visible to the outer one.
 - Ask with `ask()` of the tracker. Just after it opens, the dialog ignores taps (`aria-disabled`, so browser tests wait).
 - Show user text only with `x-text`, never as HTML. Browser dialogs and native date display would not be German, so the page has its own confirm dialog and draws the date itself over an invisible date input.
+
+Server (0007, ADR 0008), in `server/`, Bash:
+
+- `setup.sh` sets up a new Ubuntu LTS server and can be run again. Tailscale and Tailscale Serve run on the host, the app runs from the same `compose.yaml` as on the own computer, on 127.0.0.1 only (Docker bypasses the firewall). Never Tailscale Funnel.
+- Nobody must get locked out: the checks come before the first change, SSH passwords are switched off only with a key in place, and the firewall closes only after a login through Tailscale was seen. Keep this when you change the script, and add a test to `ci/server_test.py`.
+- Call a function with system commands plainly: after `||` or in an `if`, bash ignores failing commands inside it.
+- `update.sh` (`fitness-tracker-update`) builds the newest `main`. `common.sh` is shared. The name of the server is in `.env`. No secrets in the scripts, their arguments or output.
 
 Pipeline: `.github/workflows/pipeline.yml`, its scripts are in `ci/`. Its job names are required checks on `main`: do not rename them without telling the user. Node is used only for linting and type checks.

@@ -355,11 +355,18 @@ class OnlyHttp:
 
 
 def _over_https(request: Request) -> bool:
-    """The scheme is https when the app gets HTTPS itself, or when a proxy that
-    uvicorn trusts says so. The browser's Origin says how the page was opened,
-    whatever a proxy does. Forging either only makes the cookie stricter."""
+    """The name of the server's address is only reached over HTTPS (HOST-3):
+    Tailscale Serve passes it on, and the app itself sees HTTP, from an address
+    of Docker that uvicorn does not trust for X-Forwarded-Proto. Otherwise the
+    scheme is https when the app gets HTTPS itself or from a trusted proxy. The
+    browser's Origin says how the page was opened, whatever a proxy does.
+    Forging any of these only makes the cookie stricter."""
     origin = request.headers.get("origin", "")
-    return request.url.scheme == "https" or origin.startswith("https://")
+    return (
+        request.url.hostname == request.app.state.public_host
+        or request.url.scheme == "https"
+        or origin.startswith("https://")
+    )
 
 
 def _set_cookie(response: Response, token: str, secure: bool) -> None:

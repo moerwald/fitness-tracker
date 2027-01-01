@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -18,10 +19,14 @@ from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error
 
 STATIC = Path(__file__).parent / "static"
 
-# Requests for other host names are refused, against DNS rebinding.
-# Hosting has to add its domain here.
-ALLOWED_HOSTS = ("127.0.0.1", "localhost")
-ALLOWED_HOST = re.compile(f"({'|'.join(map(re.escape, ALLOWED_HOSTS))})(:[0-9]+)?")
+# Requests for other host names are refused, against DNS rebinding. On a server
+# the setting adds the one name of its address (HOST-3).
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+HOST_SETTING = "FITNESS_TRACKER_HOST"
+# One full DNS name such as fitness.tail1234.ts.net: no wildcard, no port, no
+# scheme and no IP address (the last part starts with a letter).
+DNS_LABEL = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+DNS_NAME = re.compile(rf"({DNS_LABEL}\.)+(?=[a-z]){DNS_LABEL}")
 
 # 'unsafe-eval' is needed by Alpine.js.
 SECURITY_HEADERS = {
@@ -42,6 +47,19 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _public_host() -> str:
+    """The name from the setting, or "" without one. A wrong value stops the
+    start: to guess would lock the user out or open the app to other names."""
+    value = os.environ.get(HOST_SETTING, "")
+    name = value.lower()
+    if value and not (value.isascii() and DNS_NAME.fullmatch(name)):
+        raise ValueError(
+            f"{HOST_SETTING} is {value!r}. It must be one full host name such as"
+            " fitness.tail1234.ts.net, without https://, port, path or wildcard."
+        )
+    return name
+
+
 def _error(
     message: str, status: int, headers: dict[str, str] | None = None
 ) -> JSONResponse:
@@ -51,6 +69,9 @@ def _error(
 def create_app(
     db_path: Path | str | None = None, clock: Callable[[], datetime] = utc_now
 ) -> FastAPI:
+    public_host = _public_host()
+    hosts = "|".join(map(re.escape, filter(None, (*LOCAL_HOSTS, public_host))))
+    allowed_host = re.compile(f"({hosts})(:[0-9]+)?")
     path = Path(db_path) if db_path else db.path_from_env()
     db.migrate(path)
     # The generated API docs are English and load scripts from other servers.
@@ -58,12 +79,14 @@ def create_app(
     # For the dependencies in dependencies.py.
     app.state.connect = partial(db.connect, path)
     app.state.clock = clock
+    # For the cookie in login.py.
+    app.state.public_host = public_host
     app.add_middleware(login.OnlyHttp)
 
     @app.middleware("http")
     async def protect(request: Request, call_next: RequestResponseEndpoint) -> Response:
         response: Response
-        if not ALLOWED_HOST.fullmatch(request.headers.get("host", "")):
+        if not allowed_host.fullmatch(request.headers.get("host", "")):
             response = _error(INVALID_REQUEST, 400)
         else:
             try:
