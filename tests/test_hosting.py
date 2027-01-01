@@ -31,6 +31,7 @@ OTHER_NAMES = [
     "fitness",
     f"{ADDRESS}.example.com",
     f"evil.{ADDRESS}",
+    ADDRESS.replace(".", "x", 1),  # a dot in the setting is only a dot
     "100.64.0.1",
     "192.168.1.10",
     "",
@@ -299,6 +300,29 @@ def test_host_8_the_password_command_creates_a_private_database(db_path: Path) -
     )
 
     assert mode(db_path) == 0o600
+
+
+def test_host_10_a_database_of_another_user_does_not_stop_the_start(
+    db_path: Path,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    create_app(db_path, clock)
+    db_path.chmod(0o666)  # another user's file that the app may write
+
+    def refused(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(1, "Operation not permitted", str(db_path))
+
+    # Only its owner may change the rights, and the tests have one user.
+    monkeypatch.setattr(Path, "chmod", refused)
+
+    client = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
+    log_in(client, db_path)
+
+    assert add_exercise(client)["name"] == "Latzug"
+    assert "Others may be able to read the database" in caplog.text
+    assert str(db_path.parent) not in caplog.text
 
 
 def test_host_8_logs_hold_no_password_cookie_or_workout(

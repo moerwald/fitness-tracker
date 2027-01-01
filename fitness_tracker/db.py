@@ -1,3 +1,4 @@
+import logging
 import os
 import sqlite3
 from collections.abc import Iterator
@@ -89,7 +90,15 @@ def _make_private(path: Path) -> None:
         file = path.with_name(path.name + suffix)
         with suppress(FileNotFoundError):
             if file.stat().st_mode & 0o077:
-                file.chmod(0o600)
+                try:
+                    file.chmod(0o600)
+                except PermissionError:
+                    # Another user's file that the app may write: still usable
+                    # (HOST-10). No path in the log, it can name the user.
+                    logging.getLogger("uvicorn.error").warning(
+                        "Others may be able to read the database. Its rights cannot"
+                        " be changed, because it belongs to another user."
+                    )
 
 
 def migrate(path: Path) -> None:
