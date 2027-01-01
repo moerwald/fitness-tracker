@@ -1,6 +1,6 @@
 # ADR 0007: Traefik in front of the app
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-01
 
 ## Context
