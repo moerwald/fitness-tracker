@@ -70,6 +70,15 @@ jobs:
         run: npm run typecheck
       - name: JavaScript, CSS and HTML lint
         run: npm run lint
+      # Pinned by digest, like the images in the Dockerfile. Updated by hand.
+      - name: Shell script lint (ShellCheck 0.12.0)
+        env:
+          SHELLCHECK: koalaman/shellcheck@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f
+        run: |
+          check() { docker run --rm --network none -v "$PWD:/mnt:ro" "$SHELLCHECK" "$@"; }
+          check -x server/*.sh
+          # The older scripts split a variable into options on purpose.
+          check --severity=warning ci/*.sh
 
   backend-tests:
     if: github.event_name != 'schedule'
@@ -120,6 +129,11 @@ jobs:
       - run: docker load --input image.tar.gz
       - name: Start, check and replace the container
         run: python3 ci/container.py check
+      # HOST-11: in a throwaway Ubuntu, with fakes for Docker, Tailscale and ufw.
+      - name: Test the scripts of the server
+        run: |
+          docker build --tag server-test --file ci/server_test.Dockerfile ci
+          docker run --rm --network none -v "$PWD:/repo:ro" server-test python3 /repo/ci/server_test.py
 
   browser:
     if: github.event_name != 'schedule'

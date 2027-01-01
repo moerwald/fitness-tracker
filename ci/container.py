@@ -1,6 +1,6 @@
 """Start the built image with compose.yaml and check it.
 
-    python3 ci/container.py check   # PIPELINE-5 to 8, then removes everything
+    python3 ci/container.py check   # PIPELINE-5 to 8 and HOST-11, then removes all
     python3 ci/container.py start   # leaves the app running for browser tests
     python3 ci/container.py stop    # removes it, with its test data
 
@@ -28,6 +28,8 @@ PROJECT = "fitness-tracker-check-second" if SECOND else "fitness-tracker-check"
 IMAGE = "fitness-tracker"
 PORT = "8766" if SECOND else "8765"  # not 8000, where your own app runs
 URL = f"http://127.0.0.1:{PORT}"
+# An address as on a server (HOST-3). The app of "check" gets it in between.
+SERVER_NAME = "fitness.tail1234.ts.net"
 # The password of the test app. The app itself has none until one is set.
 TEST_PASSPHRASE = "only for the test app"
 START_SECONDS = 30
@@ -41,8 +43,13 @@ BROWSER = urllib.request.build_opener(
 )
 
 
+# Empty: the app as on the own computer, also when .env of this folder names one.
+server_name = ""
+
+
 def run(*command: str, stdin: str | None = None) -> str:
     env = {**os.environ, "FITNESS_TRACKER_PORT": PORT}
+    env["FITNESS_TRACKER_HOST"] = server_name
     result = subprocess.run(
         command, check=True, input=stdin, stdout=subprocess.PIPE, text=True, env=env
     )
@@ -129,8 +136,9 @@ def check_image() -> None:
     print("Not root, no database in the image, only this computer can open it.")
 
 
-def check_data_survives() -> None:
-    """PIPELINE-7: a new container with the same volume."""
+def check_data_survives() -> str:
+    """PIPELINE-7: a new container with the same volume. Returns the address of
+    the saved workout."""
     name = f"Check {uuid.uuid4().hex}"
     exercise = json.loads(request("/api/exercises", {"name": name})[1])
     workouts = f"/api/exercises/{exercise['id']}/workouts"
@@ -156,6 +164,116 @@ def check_data_survives() -> None:
     if kept != saved:
         fail("The workout is gone after the container was replaced.")
     print("The workout is still there in the new container.")
+    return workouts
+
+
+def status(
+    path: str, headers: dict[str, str], body: dict[str, Any] | None = None
+) -> tuple[int, str, str]:
+    """Status, cookie and text of an answer, with headers that BROWSER and its
+    cookies would not send."""
+    data = None if body is None else json.dumps(body).encode()
+    headers = {"Content-Type": "application/json", **headers}
+    call = urllib.request.Request(URL + path, data=data, headers=headers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(call, timeout=5) as response:
+            cookie = response.headers["Set-Cookie"] or ""
+            return response.status, cookie, response.read().decode()
+    except urllib.error.HTTPError as error:
+        return error.code, "", ""
+
+
+def check_own_computer() -> None:
+    """HOST-10: without an address, no other name than this computer's."""
+    if status("/", {"Host": SERVER_NAME})[0] != 400:
+        fail("Without a setting the app answers under another name.")
+    if status("/", {"Host": f"localhost:{PORT}"})[0] != 200:
+        fail("The app does not answer under localhost.")
+
+
+def check_server_address(workouts: str) -> str:
+    """HOST-3: the app with an address, asked as Tailscale Serve passes requests
+    on. Returns the cookie of a login at the address."""
+    global server_name
+    server_name = SERVER_NAME
+    up()  # compose replaces the container, because the setting changed
+    at_address = {
+        "Host": SERVER_NAME,
+        "Origin": f"https://{SERVER_NAME}",
+        "Sec-Fetch-Site": "same-origin",
+        "X-Forwarded-Host": SERVER_NAME,
+        "X-Forwarded-Proto": "https",
+        "X-Forwarded-For": "100.64.0.2",
+    }
+    if status(workouts, at_address)[0] != 401:
+        fail("The address needs no login.")
+    body = {"password": TEST_PASSPHRASE}
+    code, cookie, _ = status("/api/login", at_address, body)
+    attributes = cookie.lower().split("; ")
+    if code != 204 or "secure" not in attributes:
+        fail(f"The login at the address: status {code}, cookie {attributes[1:]}")
+    session = cookie.split(";")[0]
+    if status(workouts, {**at_address, "Cookie": session})[0] != 200:
+        fail("The address does not answer after the login.")
+    if status("/", {"Host": "other.tail1234.ts.net"})[0] != 400:
+        fail("The app answers under a name that is not its own.")
+    if status("/", {"Host": f"127.0.0.1:{PORT}"})[0] != 200:
+        fail("The app does not answer on the server itself.")
+    print("The address works, its cookie is Secure, other names are refused.")
+    return session
+
+
+def check_restart(workouts: str, session: str) -> None:
+    """HOST-4: after a crash the app starts again by itself. After a restart of
+    the server Docker follows the same rule."""
+    container = compose("ps", "--quiet", "app")
+    rule = "{{.HostConfig.RestartPolicy.Name}}"
+    if run("docker", "inspect", "--format", rule, container) != "unless-stopped":
+        fail("Docker would not start the app after a restart of the server.")
+    headers = {"Host": SERVER_NAME, "Cookie": session}
+    before = status(workouts, headers)
+    compose("exec", "-T", "app", "sh", "-c", "kill 1")  # the app ends by itself
+    deadline = time.monotonic() + START_SECONDS
+    restarts = ("docker", "inspect", "--format", "{{.RestartCount}}", container)
+    while time.monotonic() < deadline:
+        if run(*restarts) != "0":
+            try:
+                if status(workouts, headers) == before:
+                    print("After a crash: started again, data and login still there.")
+                    return
+            except OSError:
+                pass
+        time.sleep(0.5)
+    fail("The app did not start again with its data and the login.")
+
+
+def check_file_rights() -> None:
+    """HOST-8, also for a database that could be read by everyone before."""
+    database = "/data/fitness-tracker.db"
+
+    def rights() -> str:
+        return compose("exec", "-T", "app", "stat", "-c", "%a %u", "/data", database)
+
+    if rights() != "700 10001\n600 10001":
+        fail(f"Others could read the database: {rights()}")
+    compose("exec", "-T", "app", "chmod", "644", database)
+    compose("restart", "app")
+    up()
+    if rights() != "700 10001\n600 10001":
+        fail(f"An existing database stays readable for others: {rights()}")
+    print("Only the user of the app can read the database.")
+
+
+def check_logs(session: str) -> None:
+    """HOST-8: no password, cookie or content of a workout in the logs."""
+    logs = compose("logs", "app")
+    secrets = (TEST_PASSPHRASE, session.split("=")[1], "kept", "62.5", "Check ")
+    if "/api/login" not in logs:
+        sys.exit("The logs do not show the requests, so this check says nothing.")
+    if found := [secret for secret in secrets if secret in logs]:
+        sys.exit(f"The logs contain {len(found)} secret or private values.")
+    print("The logs hold no password, cookie or workout.")
 
 
 def stop() -> None:
@@ -167,7 +285,12 @@ def check() -> None:
     try:
         start()
         check_image()
-        check_data_survives()
+        check_own_computer()
+        workouts = check_data_survives()
+        session = check_server_address(workouts)
+        check_restart(workouts, session)
+        check_file_rights()
+        check_logs(session)
     finally:
         stop()
 
