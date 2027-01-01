@@ -142,25 +142,54 @@ jobs:
         run: |
           uv sync --locked --group browser
           uv run --locked --group browser playwright install --with-deps chromium webkit
-      - name: Start the app
-        id: start
-        run: python3 ci/container.py start
-      - name: iPhone size, WebKit
-        run: >
-          uv run --locked --group browser pytest browser_tests
-          --browser webkit --device "iPhone 15"
-          --screenshot only-on-failure --full-page-screenshot
-          --output test-results/iphone
-      - name: Desktop size, Chromium
-        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
-        run: >
-          uv run --locked --group browser pytest browser_tests
-          --browser chromium
-          --screenshot only-on-failure --full-page-screenshot
-          --output test-results/desktop
-      - name: Log of the app
+      # Two apps with their own data, because the tests add and delete data.
+      - name: Start the two test apps
+        run: |
+          python3 ci/container.py start
+          python3 ci/container.py start second
+      - name: iPhone size (WebKit) and desktop size (Chromium) at the same time
+        run: |
+          browser_tests() { # name, port of its app, then the browser options
+            name=$1 port=$2
+            shift 2
+            uv run --locked --group browser pytest browser_tests "$@" \
+              --base-url "http://127.0.0.1:$port" \
+              --screenshot only-on-failure --full-page-screenshot \
+              --output "test-results/$name" > "$RUNNER_TEMP/$name.log" 2>&1
+          }
+          # "&" starts a run in the background. Each writes to its own file.
+          browser_tests iphone 8765 --browser webkit --device "iPhone 15" &
+          iphone=$!
+          browser_tests desktop 8766 --browser chromium &
+          desktop=$!
+          # Wait for both, also when the first one fails, and keep both results.
+          iphone_result=0
+          wait "$iphone" || iphone_result=$?
+          desktop_result=0
+          wait "$desktop" || desktop_result=$?
+
+          report() { # title, exit code, output file
+            if [ "$2" = 0 ]; then
+              echo "::group::Passed: $1" # folded in the log of GitHub
+              cat "$3"
+              echo "::endgroup::"
+            else
+              echo "::error::Failed: $1 (exit code $2), its output follows"
+              cat "$3"
+            fi
+          }
+          report "iPhone size, WebKit" "$iphone_result" "$RUNNER_TEMP/iphone.log"
+          report "Desktop size, Chromium" "$desktop_result" "$RUNNER_TEMP/desktop.log"
+          exit $((iphone_result || desktop_result))
+      - name: Logs of the two apps
         if: failure()
-        run: docker compose -p fitness-tracker-check logs
+        run: |
+          echo "::group::App of the iPhone run"
+          docker compose -p fitness-tracker-check logs
+          echo "::endgroup::"
+          echo "::group::App of the desktop run"
+          docker compose -p fitness-tracker-check-second logs
+          echo "::endgroup::"
       - name: Screenshots of failed tests
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
