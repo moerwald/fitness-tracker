@@ -13,12 +13,30 @@ source "$REPO/server/common.sh"
 
 SSH_CONFIG=/etc/ssh/sshd_config.d/00-fitness-tracker.conf
 SSH_PROOF=/tmp/fitness-tracker-ssh-test
+FIREWALL_LOG=/var/log/fitness-tracker-firewall.log
 # The account that logs in with SSH: with sudo, not root.
 LOGIN_USER=${SUDO_USER:-root}
 
+# Runs apt-get or dpkg. A new server may still be installing its own updates,
+# and "apt-get update" and "dpkg" do not wait for their lock by themselves. Any
+# other error stops at once.
+when_free() {
+  local log start=$SECONDS waiting=''
+  log=$(mktemp)
+  until DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 "$@" 2>&1 | tee "$log"; do
+    grep -qE 'Could not get lock|(frontend|database) lock was locked|database is locked' "$log" ||
+      die "'$*' failed, see above."
+    ((SECONDS - start < ${LOCK_WAIT_SECONDS:-600})) ||
+      die "Another program still holds the lock of apt. Run this again later."
+    [[ -n $waiting ]] || echo "Waiting for Ubuntu's own updates to finish (at most 10 minutes) ..."
+    waiting=1
+    sleep 2
+  done
+  rm -f "$log"
+}
+
 apt() {
-  # A new server may still be installing its own updates: wait for the lock.
-  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 "$@"
+  when_free apt-get "$@"
 }
 
 # Downloads to a file of its own first, so that an interrupted run leaves no
@@ -37,6 +55,53 @@ check_system() {
   { [[ $ID == ubuntu && $VERSION == *LTS* ]] && dpkg --compare-versions "$VERSION_ID" ge 24.04; } ||
     die "This script is for Ubuntu LTS, 24.04 or newer. Nothing changed."
   CODENAME=$VERSION_CODENAME
+
+  # Ubuntu's own Docker packages are in the way of Docker's. Their removal is
+  # left to the user. dpkg-query fails for a package that it does not know.
+  local conflicting
+  conflicting=$(dpkg-query -W -f '${db:Status-Status} ${Package}\n' docker.io docker-compose \
+    docker-compose-v2 docker-doc docker-buildx podman-docker 2>/dev/null |
+    awk '$1 == "installed" { printf " %s", $2 }') || true
+  [[ -z $conflicting ]] ||
+    die "Docker packages of Ubuntu are installed. Remove them first (images and volumes stay): apt-get remove$conflicting . Then run this again. Nothing changed."
+}
+
+# Prints the lines of "Match" blocks that allow logins without a key. The test
+# mode of sshd (-T) shows one user and address only. A block wins over the global,
+# also "Match all". $1: a file, $2: not empty inside a block. An included file
+# continues the block in which it is included.
+match_passwords() {
+  local file=$1 inside=$2 line key value pattern path
+  local -a patterns
+  [[ -f $file ]] || return 0
+  while read -r line || [[ -n $line ]]; do
+    line=${line//[$'\r"']/}
+    read -r key value <<<"${line/=/ }"
+    case ${key,,} in
+      match) inside=1 ;;
+      include)
+        read -ra patterns <<<"$value"
+        for pattern in "${patterns[@]}"; do
+          [[ $pattern == /* ]] || pattern=/etc/ssh/$pattern
+          for path in $pattern; do
+            match_passwords "$path" "$inside"
+          done
+        done
+        ;;
+      passwordauthentication | kbdinteractiveauthentication | challengeresponseauthentication)
+        [[ -z $inside || ${value,,} != yes* ]] || echo "$file: $line"
+        ;;
+    esac
+  done <"$file"
+}
+
+require_no_password_exceptions() {
+  local found
+  found=$(match_passwords /etc/ssh/sshd_config '')
+  [[ -z $found ]] ||
+    die "A 'Match' block allows passwords for some users or addresses:
+$found
+Remove these lines, then run this again. SSH was not changed."
 }
 
 # Without a key, switching off passwords would lock the user out. A key with a
@@ -55,7 +120,7 @@ require_ssh_key() {
 
 install_packages() {
   say "Packages of Ubuntu"
-  dpkg --configure -a # after an interrupted run
+  when_free dpkg --configure -a # after an interrupted run
   apt update -q
   apt install -y -q ca-certificates curl git openssh-server python3 ufw \
     unattended-upgrades update-notifier-common
@@ -64,9 +129,6 @@ install_packages() {
 # As in https://docs.docker.com/engine/install/ubuntu/
 install_docker() {
   say "Docker with Compose, from Docker's repository"
-  if [[ $(dpkg-query -W -f '${Status}' docker.io 2>/dev/null) == *" installed" ]]; then
-    die "The package docker.io of Ubuntu is installed. Remove it first (README), then run this again."
-  fi
   install -m 0755 -d /etc/apt/keyrings
   download https://download.docker.com/linux/ubuntu/gpg /etc/apt/keyrings/docker.asc
   cat >/etc/apt/sources.list.d/docker.sources <<END
@@ -123,6 +185,7 @@ ssh_setting() {
 ssh_only_with_key() {
   say "SSH only with a key"
   require_ssh_key
+  require_no_password_exceptions
   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' >"$SSH_CONFIG"
   mkdir -p /run/sshd # sshd -t wants it, also while sshd does not run
   # Empty answers, if sshd cannot read its configuration at all.
@@ -150,7 +213,7 @@ join_tailscale() {
   say "Tailscale"
   if [[ $(tailscale_status BackendState) != Running ]]; then
     echo "Open the link below in a browser and add this server to your network."
-    tailscale up
+    tailscale up --qr # the code helps at the console of the provider
   fi
   [[ $(tailscale_status BackendState) == Running ]] ||
     die "Tailscale is not connected. Run this again."
@@ -198,6 +261,26 @@ serve_https() {
   tailscale serve --bg http://127.0.0.1:8000
 }
 
+# Funnel makes what Tailscale serves public on the internet, on any port.
+funnel_warning() {
+  local public
+  public=$(tailscale serve status --json | python3 -I -c '
+import json, sys
+
+def public(config):
+    config = config or {}
+    yield from (name for name, on in (config.get("AllowFunnel") or {}).items() if on)
+    for other in (config.get("Foreground") or {}).values():
+        yield from public(other)
+
+print(" ".join(public(json.load(sys.stdin))))')
+  [[ -z $public ]] || cat <<END
+
+WARNING: Tailscale Funnel is on, so this is PUBLIC on the internet: $public
+Switch it off with 'tailscale funnel reset', then run this script again.
+END
+}
+
 install_commands() {
   ln -sfn "$REPO/server/update.sh" /usr/local/bin/fitness-tracker-update
   cat >/usr/local/bin/fitness-tracker-ssh-test <<END
@@ -216,13 +299,31 @@ firewall_closed() {
     [[ $(ufw show added | grep '^ufw ') == "ufw allow in on tailscale0" ]]
 }
 
-# Whether the login of fitness-tracker-ssh-test arrived at an address of this
-# server in Tailscale. The third word of SSH_CONNECTION is that address.
+# Whether the login of fitness-tracker-ssh-test came from another device and
+# arrived at an address of this server in Tailscale. SSH_CONNECTION holds the
+# client's address and port, then the server's.
 seen_ssh_through_tailscale() {
-  local server
+  local client='' server='' ours
   [[ -f $SSH_PROOF ]] || return 1
-  server=$(awk '{ print $3 }' "$SSH_PROOF")
-  [[ -n $server ]] && grep -qxF "$server" <<<"$(tailscale_status Self.TailscaleIPs)"
+  read -r client _ server _ <"$SSH_PROOF" || return 1
+  ours=$(tailscale_status Self.TailscaleIPs)
+  if [[ -z $server ]] || ! grep -qxF "$server" <<<"$ours"; then
+    return 1
+  fi
+  # Not from this server to itself, which proves nothing about the way in.
+  ! grep -qxF "$client" <<<"$ours
+127.0.0.1
+::1
+$(hostname -I | tr ' ' '\n')"
+}
+
+# The output goes to a file: writing to a window that is closed would end the
+# script half way.
+firewall() {
+  ufw "$@" >>"$FIREWALL_LOG" 2>&1 || {
+    cat "$FIREWALL_LOG" >&2 || true
+    die "'ufw $*' failed, see $FIREWALL_LOG."
+  }
 }
 
 # HOST-2 and HOST-5. Sets OPEN=1 if the server stays open. Call it plainly: after
@@ -257,20 +358,25 @@ END
       OPEN=1
       return 0
     fi
+    # "yes" stands, also if the connection of this window breaks now.
+    trap '' HUP INT PIPE
     seen_ssh_through_tailscale && break
-    echo "I have seen no login through Tailscale yet. Run the command of step 1 first."
+    trap - HUP INT PIPE
+    echo "I have seen no login through Tailscale yet. Run the command of step 1 first,"
+    echo "on your computer and not on this server."
   done
-  # Not to be stopped half way, also if the connection of this window breaks.
-  trap '' HUP INT
-  ufw default deny incoming
-  ufw default allow outgoing
-  ufw logging off # strangers knocking would only fill the disk
-  ufw allow in on tailscale0
-  ufw delete allow OpenSSH || true
-  ufw delete allow 22/tcp || true
-  ufw delete allow 22 || true
-  ufw --force enable
-  trap - HUP INT
+  : >"$FIREWALL_LOG"
+  firewall default deny incoming
+  firewall default allow outgoing
+  firewall logging off # strangers knocking would only fill the disk
+  firewall allow in on tailscale0
+  local rule
+  for rule in OpenSSH 22/tcp 22; do # fails if there is no such rule
+    ufw delete allow "$rule" >>"$FIREWALL_LOG" 2>&1 || true
+  done
+  firewall --force enable
+  cat "$FIREWALL_LOG" || true
+  trap - HUP INT PIPE
   if firewall_closed; then
     echo "Closed. From now on use: ssh $LOGIN_USER@$NAME"
   else
@@ -285,6 +391,7 @@ main() {
   # Everything that can refuse comes before the first change.
   check_system
   require_ssh_key
+  require_no_password_exceptions
   install_packages
   install_docker
   install_tailscale
@@ -306,6 +413,7 @@ main() {
   echo "  cd $REPO && docker compose exec app python -m fitness_tracker.set_password"
   echo "Update later: fitness-tracker-update"
   key_expiry_warning || true
+  funnel_warning
   return "$OPEN"
 }
 

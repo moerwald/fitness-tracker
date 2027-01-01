@@ -16,16 +16,31 @@ main() {
   [[ -n $host ]] || die "This server is not set up yet: run server/setup.sh. Nothing changed."
 
   say "Getting the newest version of main"
+  local unchanged="Nothing changed, the app keeps running." changed ahead
+  # Before the checkout: it must not mix with, or drop, work done on this server.
+  changed=$(git status --porcelain --untracked-files=no) ||
+    die "git cannot read $REPO (see above). $unchanged"
+  [[ -z $changed ]] ||
+    die "Files in $REPO were changed here (see 'git status'). Undo the changes first. $unchanged"
   git fetch --quiet origin main ||
-    die "Could not get the code. Nothing changed, the app keeps running."
+    die "Could not get the code from GitHub (see above). $unchanged"
+  local -a here=(HEAD)
+  ! git show-ref --quiet --verify refs/heads/main || here+=(main)
+  ahead=$(git rev-list "${here[@]}" --not origin/main) ||
+    die "git cannot compare with origin/main (see above). $unchanged"
+  [[ -z $ahead ]] ||
+    die "$REPO has commits that are not in origin/main (see 'git log ${here[*]} --not origin/main'). $unchanged"
   git checkout --quiet -B main origin/main ||
-    die "The code in $REPO has local changes (see 'git status'). Nothing changed, the app keeps running."
+    die "Could not switch to the newest code (see above). $unchanged"
   version=$(git log -1 --format='%h %s')
 
   say "Building $version"
   # --no-cache: also takes the security fixes of the system in the image.
-  docker compose build --pull --no-cache ||
+  docker compose build --pull --no-cache || {
+    # A full disk must not make the next try fail too. The images stay.
+    docker builder prune --all --force >/dev/null || true
     die "The build failed. The OLD version keeps running, with your data."
+  }
 
   say "Starting"
   docker compose up --detach ||

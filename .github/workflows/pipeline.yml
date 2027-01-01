@@ -130,10 +130,30 @@ jobs:
       - name: Start, check and replace the container
         run: python3 ci/container.py check
       # HOST-11: in a throwaway Ubuntu, with fakes for Docker, Tailscale and ufw.
-      - name: Test the scripts of the server
+      # On both LTS releases that the script takes, at the same time.
+      - name: Test the scripts of the server (Ubuntu 24.04 and 26.04)
         run: |
-          docker build --tag server-test --file ci/server_test.Dockerfile ci
-          docker run --rm --network none -v "$PWD:/repo:ro" server-test python3 /repo/ci/server_test.py
+          server_test() { # release
+            docker build --quiet --tag "server-test-$1" --build-arg "RELEASE=$1" \
+              --file ci/server_test.Dockerfile ci &&
+              docker run --rm --network none -v "$PWD:/repo:ro" "server-test-$1" \
+                python3 /repo/ci/server_test.py
+          }
+          server_test noble > "$RUNNER_TEMP/noble.log" 2>&1 &
+          noble=$!
+          server_test resolute > "$RUNNER_TEMP/resolute.log" 2>&1 &
+          resolute=$!
+          noble_result=0
+          wait "$noble" || noble_result=$?
+          resolute_result=0
+          wait "$resolute" || resolute_result=$?
+          for release in noble resolute; do
+            echo "::group::$release"
+            cat "$RUNNER_TEMP/$release.log"
+            echo "::endgroup::"
+          done
+          echo "noble: $noble_result, resolute: $resolute_result"
+          exit $((noble_result || resolute_result))
 
   browser:
     if: github.event_name != 'schedule'
