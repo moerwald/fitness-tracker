@@ -1,14 +1,24 @@
-"""One test for each rule that PIPELINE-9 lists.
+"""One test for each rule that PIPELINE-9 lists, and the page's part of
+specification 0009: workouts on two devices. The other device uses the API.
 
 All tests share one database, so every exercise name is unique.
 """
 
+import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Locator, Page, Route, expect
+
+from browser_tests.test_body_weight import (
+    held_timers,
+    keep_what_appears_new,
+    tap_at_once,
+)
+from browser_tests.test_progress import button, create, german
 
 
 def unique(name: str) -> str:
@@ -131,3 +141,161 @@ def test_pipeline_9_no_sideways_scroll_on_the_iphone(
     assert app.viewport_size is not None
     width = app.viewport_size["width"]
     assert app.evaluate("document.documentElement.scrollWidth") <= width
+
+
+def workouts_url(page: Page, name: str) -> str:
+    exercises = page.request.get("/api/exercises").json()
+    [exercise] = [e["id"] for e in exercises if e["name"] == name]
+    return f"/api/exercises/{exercise}/workouts"
+
+
+def stored(page: Page, name: str) -> list[dict[str, Any]]:
+    workouts: list[dict[str, Any]] = page.request.get(workouts_url(page, name)).json()
+    return workouts
+
+
+def weights(page: Page, name: str) -> list[list[float]]:
+    return [[s["weight"] for s in w["sets"]] for w in stored(page, name)]
+
+
+def change_elsewhere(page: Page, name: str, weight: float) -> None:
+    """Another device changes the newest workout."""
+    seen = stored(page, name)[0]
+    body = {**seen, "sets": [{"weight": weight, "reps": 10}], "shown": seen}
+    assert page.request.put(f"/api/workouts/{seen['id']}", data=body).ok
+
+
+def shows(*weights: str) -> list[re.Pattern[str]]:
+    """The history, one workout for each weight."""
+    return [re.compile(f"\\b{weight} kg") for weight in weights]
+
+
+def form_message(page: Page) -> Locator:
+    return page.locator("#panel-training").get_by_role("alert")
+
+
+def open_newest(page: Page, *workouts: tuple[int, float]) -> str:
+    """A new exercise, with its newest workout in the form to change it."""
+    name = create(page, *workouts)
+    exercise_select(page).select_option(label=name)
+    page.get_by_role("article").first.get_by_role("button", name="Ändern").click()
+    expect(page.get_by_role("heading", name="Training ändern")).to_be_visible()
+    return name
+
+
+def lose_the_first_answer(page: Page) -> None:
+    """The first new workout is saved, but the page gets no answer."""
+    lost: list[bool] = []
+
+    def lose(route: Route) -> None:
+        if route.request.method == "POST" and not lost:
+            lost.append(True)
+            route.fetch()
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route("**/workouts", lose)
+
+
+def test_device_1_changed_elsewhere_while_changing_it_here(app: Page) -> None:
+    name = open_newest(app, (1, 40), (2, 30))
+    weight = app.get_by_label("Gewicht (kg)")
+    weight.fill("45")
+    change_elsewhere(app, name, 65)
+    # The history is loaded again, but the form was opened with 40 kg.
+    app.get_by_role("article").last.get_by_role("button", name="Löschen").click()
+    app.get_by_role("dialog").get_by_role("button", name="Löschen").click()
+    history = app.get_by_role("article")
+    expect(history).to_contain_text(shows("65"))
+    save = button(app, "Änderung speichern")
+    expect(save).to_be_enabled()
+    keep_what_appears_new(app)
+
+    tap_at_once(app, save)
+    expect(form_message(app)).to_contain_text("inzwischen geändert")
+    expect(save).to_have_attribute("aria-disabled", "true")
+    assert held_timers(app) == 1
+    tap_at_once(app, save)  # the second tap of a double tap
+
+    expect(weight).to_have_value("45")
+    expect(history).to_contain_text(shows("65"))
+    assert weights(app, name) == [[65]]
+    save.press("Enter")  # saved again, now that the current workout is shown
+    expect(history).to_contain_text(shows("45"))
+    assert weights(app, name) == [[45]]
+
+
+def test_device_2_changed_elsewhere_before_deleting_it_here(app: Page) -> None:
+    name = create(app, (1, 40))
+    exercise_select(app).select_option(label=name)
+    history = app.get_by_role("article")
+    expect(history).to_contain_text(shows("40"))
+    change_elsewhere(app, name, 65)
+    dialog = app.get_by_role("dialog")
+
+    history.get_by_role("button", name="Löschen").click()
+    dialog.get_by_role("button", name="Löschen").click()
+
+    expect(app.get_by_text("inzwischen geändert")).to_be_visible()
+    expect(history).to_contain_text(shows("65"))
+    assert weights(app, name) == [[65]]
+    history.get_by_role("button", name="Löschen").click()
+    dialog.get_by_role("button", name="Löschen").click()
+    expect(history).to_have_count(0)
+
+
+def test_device_3_deleted_elsewhere_while_changing_it_here(app: Page) -> None:
+    other = create(app, (1, 20))
+    name = open_newest(app, (1, 40))
+    weight = app.get_by_label("Gewicht (kg)")
+    weight.fill("45")
+    seen = stored(app, name)[0]
+    deleted = app.request.delete(f"/api/workouts/{seen['id']}", data={"shown": seen})
+    assert deleted.ok
+    keep_what_appears_new(app)
+
+    button(app, "Änderung speichern").click()
+
+    expect(app.get_by_text("Dieses Training gibt es nicht mehr")).to_be_visible()
+    expect(app.get_by_role("heading", name="Neues Training")).to_be_visible()
+    expect(app.get_by_role("article")).to_have_count(0)
+    expect(weight).to_have_value("45")
+    save = button(app, "Training speichern")
+    expect(save).to_have_attribute("aria-disabled", "true")
+    tap_at_once(app, save)  # the second tap of a double tap creates nothing
+    assert weights(app, name) == []
+    yesterday = today() - timedelta(days=1)
+    exercise_select(app).select_option(label=other)  # still unsaved input
+    app.get_by_role("dialog").get_by_role("button", name="Nein").press("Enter")
+
+    lose_the_first_answer(app)
+    save.press("Enter")
+    expect(form_message(app)).to_contain_text("Keine Verbindung")
+    save.press("Enter")
+
+    history = app.get_by_role("article")
+    expect(history).to_contain_text([german(yesterday)])
+    assert weights(app, name) == [[45]]
+
+
+def test_device_4_form_that_has_created_the_workout_changes_it(app: Page) -> None:
+    name = create(app)
+    exercise_select(app).select_option(label=name)
+    weight = app.get_by_label("Gewicht (kg)")
+    for index in (2, 1):
+        app.get_by_role("button", name=f"Satz {index + 1} entfernen").click()
+    weight.fill("40")
+    lose_the_first_answer(app)
+    save = button(app, "Training speichern")
+    save.click()
+    expect(form_message(app)).to_contain_text("Keine Verbindung")
+    weight.fill("45")
+    save.click()
+    expect(form_message(app)).to_contain_text("schon mit anderen Werten")
+    expect(app.get_by_role("article")).to_contain_text(shows("40"))
+
+    button(app, "Änderung speichern").click()
+
+    expect(app.get_by_text("Änderung gespeichert.")).to_be_visible()
+    assert weights(app, name) == [[45]]
