@@ -41,6 +41,7 @@ The rules continue those of [0005 (Login)](0005-login.spec.md), which all stay v
 - **When** I enter the old password once and the new one twice
 - **Then** only the new password works, and I see "Passwort geändert."
 - **And** all other devices are logged out, and this device stays logged in
+- A copy of this device's login ends only with "Überall abmelden".
 - **When** the old password is wrong
 - **Then** nothing is changed, and I see "Das alte Passwort ist falsch."
 - **When** the new password has less than 12 characters, or the two inputs differ
