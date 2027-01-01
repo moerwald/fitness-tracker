@@ -86,7 +86,10 @@ export function drawPlot(canvas, { points, format, whole, onPick }) {
         borderWidth: 2,
         pointBackgroundColor: line,
         pointBorderColor: line,
-        pointRadius: points.length > 60 ? 2 : 4,
+        // Many markers that overlap would make the line thick. A tapped point is
+        // still marked.
+        pointRadius: points.length <= 60 ? 4
+          : (/** @type {{ chart: { width: number } }} */ { chart }) => (chart.width < points.length * 4 ? 0 : 2),
         pointHoverRadius: 8,
         pointHoverBorderColor: surface,
         pointHoverBorderWidth: 2,

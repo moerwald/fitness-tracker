@@ -1,14 +1,17 @@
 // The component of the tab "Fortschritt". It lies inside the tracker component,
-// which knows the selected exercise.
+// which knows the selected exercise. It draws the chart of that exercise, or of
+// the body weight, whose form and history are in weight.js.
 
 import * as api from './api.js';
 import { germanDate } from './dates.js';
 import { drawPlot, loadLibrary } from './plot.js';
 
 /** @typedef {import('./api.js').ProgressPoint} ProgressPoint */
+/** @typedef {import('./api.js').BodyWeight} BodyWeight */
 /** @typedef {import('./api.js').ApiError} ApiError */
 /** @typedef {import('./plot.js').PlotPoint} PlotPoint */
 /** @typedef {'top_weight' | 'volume' | 'max_reps'} ValueKey */
+/** @typedef {number | 'weight' | null} Subject An exercise or the body weight. */
 /** @typedef {'in_3_months' | 'in_1_year' | 'all'} RangeKey */
 
 /**
@@ -18,6 +21,9 @@ import { drawPlot, loadLibrary } from './plot.js';
  * @property {string} tab
  * @property {number | null} selectedId
  * @property {{ name: string } | undefined} selected
+ * @property {boolean} weightShown "Körpergewicht" is chosen.
+ * @property {string} today
+ * @property {() => void} followDay
  * @property {boolean} storing A workout is being saved or deleted.
  * @property {boolean} missing Something of the training tab is not loaded.
  * @property {() => void} retry
@@ -31,6 +37,8 @@ const VALUES = [
   { key: 'volume', label: 'Volumen', unit: 'kg' },
   { key: 'max_reps', label: 'Meiste Wiederholungen', unit: 'Wdh.' },
 ];
+
+const WEIGHT = { key: /** @type {const} */ ('weight'), label: 'Körpergewicht', unit: 'kg' };
 
 /** @type {{ key: RangeKey, label: string }[]} */
 const RANGES = [
@@ -56,7 +64,11 @@ export function createProgress() {
     .../** @type {AlpineMagics} */ ({}),
     values: VALUES,
     ranges: RANGES,
-    points: /** @type {ProgressPoint[] | null} */ (null), // null: not loaded
+    // Of an exercise or of the body weight, oldest first. null: not loaded.
+    points: /** @type {(ProgressPoint | BodyWeight)[] | null} */ (null),
+    pointsOf: /** @type {Subject} */ (null),
+    // Something was saved or deleted since the points were loaded.
+    outdated: false,
     choice: /** @type {ValueKey} */ ('top_weight'), // by the user
     // Replaces the choice for an exercise without weight, until the user chooses.
     override: /** @type {ValueKey | null} */ (null),
@@ -82,12 +94,22 @@ export function createProgress() {
       return /** @type {Tracker} */ (/** @type {unknown} */ (this));
     },
 
-    /** @returns {ValueKey} */
-    get value() {
-      return this.override ?? this.choice;
+    /** @returns {Subject} What the tab shows. */
+    get subject() {
+      return this.tracker.weightShown ? 'weight' : this.tracker.selectedId;
     },
 
-    /** @returns {ProgressPoint[]} */
+    /** @returns {ValueKey | 'weight'} */
+    get value() {
+      return this.tracker.weightShown ? 'weight' : this.override ?? this.choice;
+    },
+
+    /** @returns {BodyWeight[]} Newest day first. */
+    get weightHistory() {
+      return this.pointsOf === 'weight' ? [.../** @type {BodyWeight[]} */ (this.points ?? [])].reverse() : [];
+    },
+
+    /** @returns {(ProgressPoint | BodyWeight)[]} */
     get inRange() {
       const { points, range } = this;
       return (points ?? []).filter((point) => range === 'all' || point[range]);
@@ -96,26 +118,32 @@ export function createProgress() {
     /** @returns {string} Of the chart, for screen readers. */
     get description() {
       // A getter: the exercise can get a new name while the chart stays.
-      return this.summary && `Diagramm ${this.title}, ${this.tracker.selected?.name}. ${this.summary}`;
+      const name = this.tracker.weightShown ? '' : `, ${this.tracker.selected?.name}`;
+      return this.summary && `Diagramm ${this.title}${name}. ${this.summary}`;
     },
 
     /** @returns {string} Why there is no chart. */
     get status() {
       if (this.loading) return 'Lädt …';
       if (!this.points) return '';
-      if (!this.points.length) return 'Noch kein Training.';
-      return this.inRange.length ? '' : 'Kein Training in diesem Zeitraum.';
+      const what = this.tracker.weightShown ? 'Körpergewicht' : 'Training';
+      if (!this.points.length) return `Noch kein ${what}.`;
+      return this.inRange.length ? '' : `Kein ${what} in diesem Zeitraum.`;
     },
 
     /**
      * Called by the page whenever one of these changes.
      *
      * @param {string} tab
-     * @param {number | null} id
+     * @param {Subject} subject
      * @param {boolean} storing
      */
-    follow(tab, id, storing) {
-      queueMicrotask(() => this.load(tab === 'progress' ? id : null, { storing }));
+    follow(tab, subject, storing) {
+      queueMicrotask(() => {
+        const next = tab === 'progress' ? subject : null;
+        // The same again, as after saving a body weight: it stays meanwhile.
+        this.load(next, { storing, refresh: next !== null && next === this.pointsOf });
+      });
     },
 
     // The page can come back, also on another day.
@@ -125,23 +153,24 @@ export function createProgress() {
 
     // Asks again. A chart that is shown stays meanwhile.
     refresh() {
-      const { tab, selectedId, storing } = this.tracker;
-      if (tab === 'progress') this.load(selectedId, { storing, refresh: this.points !== null });
+      const { tab, storing } = this.tracker;
+      if (tab === 'progress') this.load(this.subject, { storing, refresh: this.points !== null });
     },
 
     again() {
-      const { selectedId, storing, missing } = this.tracker;
-      this.load(selectedId, { storing });
+      const { storing, missing } = this.tracker;
+      // The history stays if only the drawing has failed.
+      this.load(this.subject, { storing, refresh: this.points !== null });
       // The other tab may have lost the same connection.
       if (missing) this.tracker.retry();
     },
 
     /**
-     * Fetches the values of the exercise and draws them.
+     * Fetches the values and draws them.
      *
-     * @param {number | null} id null: the chart is not shown.
+     * @param {Subject} id null: the chart is not shown.
      * @param {object} options
-     * @param {boolean} options.storing Wait: the answer could miss the workout.
+     * @param {boolean} options.storing Wait: the answer could miss what is saved.
      * @param {boolean} [options.refresh] Keep the chart while asking.
      */
     async load(id, { storing, refresh = false }) {
@@ -150,22 +179,37 @@ export function createProgress() {
       this.loading = !refresh && id !== null;
       if (id === null || storing) return;
       try {
-        const [progress] = await Promise.all([api.getProgress(id), loadLibrary()]);
+        // The form and history of the body weight do not wait for the library.
+        const [answer] = await Promise.all(
+          id === 'weight' ? [api.listBodyWeights()] : [api.getProgress(id), loadLibrary()],
+        );
         if (mine !== turn) return;
         this.loading = false;
         this.error = '';
+        this.outdated = false;
+        // The answer has told the time of the server.
+        if (id === 'weight') this.tracker.followDay();
+        const progress = Array.isArray(answer) ? null : answer;
+        const points = Array.isArray(answer) ? [...answer].reverse() : answer.points;
         // Redraw only for news: it removes the date and value that are shown.
-        if (JSON.stringify(progress.points) === JSON.stringify(this.points)) return;
-        if (id !== shownId || !progress.without_weight) {
-          this.override = progress.without_weight ? 'max_reps' : null;
+        const same = JSON.stringify(points) === JSON.stringify(this.points);
+        if (same && (plot || id !== 'weight')) return;
+        if (progress && typeof id === 'number') {
+          if (id !== shownId || !progress.without_weight) {
+            this.override = progress.without_weight ? 'max_reps' : null;
+          }
+          shownId = points.length ? id : null;
         }
-        shownId = progress.points.length ? id : null;
-        this.points = progress.points;
+        if (!same) {
+          this.points = points;
+          this.pointsOf = id;
+        }
+        if (id === 'weight' && points.length && !await this.loadDrawing(() => mine === turn)) return;
         this.draw();
       } catch (thrown) {
         const error = /** @type {ApiError} */ (thrown);
-        // Without a connection, a chart that is shown stays.
-        if (mine !== turn || (refresh && error.offline)) return;
+        // Without a connection, a chart that is shown stays, if it is not outdated.
+        if (mine !== turn || (refresh && error.offline && !this.outdated)) return;
         this.discard();
         this.loading = false;
         if (error.status === 404) {
@@ -178,8 +222,29 @@ export function createProgress() {
       }
     },
 
+    /**
+     * Loads the library for a list that is already shown.
+     *
+     * @param {() => boolean} current No newer load has started.
+     * @returns {Promise<boolean>} It can be drawn now.
+     */
+    async loadDrawing(current) {
+      this.loading = !window.Chart;
+      let failure = '';
+      try {
+        await loadLibrary();
+      } catch (thrown) {
+        failure = `Laden fehlgeschlagen. ${/** @type {ApiError} */ (thrown).message}`;
+      }
+      if (!current()) return false;
+      this.loading = false;
+      this.error = failure;
+      return !failure;
+    },
+
     discard() {
       this.points = null;
+      this.pointsOf = null;
       this.error = '';
       this.draw();
     },
@@ -190,26 +255,34 @@ export function createProgress() {
       this.picked = '';
       this.summary = '';
       const { value, inRange } = this;
-      if (!inRange.length) return;
+      if (!inRange.length || !window.Chart) return;
 
-      const { label, unit } = /** @type {typeof VALUES[number]} */ (VALUES.find((v) => v.key === value));
+      const { label, unit } = [...VALUES, WEIGHT].find((v) => v.key === value) ?? WEIGHT;
       // Unlike in the form, "1.800" cannot be taken for input here.
       const format = (/** @type {number} */ number) =>
         `${number.toLocaleString('de-DE', { maximumSignificantDigits: 12 })} ${unit}`;
-      const points = inRange.map((point) => ({ date: point.date, value: point[value] }));
+      // While the subject changes, the old points can lack the value.
+      if (!inRange.every((point) => value in point)) return;
+      const points = inRange.map((point) => ({
+        date: point.date,
+        value: /** @type {Record<string, number>} */ (/** @type {unknown} */ (point))[value] ?? 0,
+      }));
+      const [day, days] = value === 'weight' ? ['Tag', 'Tage'] : ['Trainingstag', 'Trainingstage'];
       const oneDay = (/** @type {PlotPoint} */ point) => `${germanDate(point.date)}: ${format(point.value)}`;
 
       const numbers = points.map((point) => point.value);
       const [start] = /** @type {[PlotPoint]} */ (points);
       const end = /** @type {PlotPoint} */ (points.at(-1));
       const summary = points.length === 1
-        ? `Ein Trainingstag, ${oneDay(start)}.`
-        : `${points.length} Trainingstage. Erster ${oneDay(start)}, letzter ${oneDay(end)}. `
+        ? `Ein ${day}, ${oneDay(start)}.`
+        : `${points.length} ${days}. Erster ${oneDay(start)}, letzter ${oneDay(end)}. `
           + `Niedrigster Wert ${format(Math.min(...numbers))}, höchster ${format(Math.max(...numbers))}.`;
       this.title = label;
       this.summary = summary.replaceAll('..', '.'); // no second point after "Wdh."
 
-      plot = drawPlot(/** @type {HTMLCanvasElement} */ (this.$refs.canvas), {
+      // Not $refs: the canvas belongs to the component of weight.js.
+      const canvas = /** @type {HTMLCanvasElement} */ (document.querySelector('#panel-progress canvas'));
+      plot = drawPlot(canvas, {
         points,
         format,
         whole: value === 'max_reps',

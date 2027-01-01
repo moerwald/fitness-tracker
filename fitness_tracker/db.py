@@ -39,6 +39,17 @@ MIGRATIONS = [
         )
         """,
     ),
+    (
+        # AUTOINCREMENT: the id of a deleted value is never given to a new one. A
+        # value that is changed or replaced keeps its id.
+        """
+        CREATE TABLE body_weight (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            day TEXT NOT NULL UNIQUE,
+            weight REAL NOT NULL CHECK (weight > 0)
+        )
+        """,
+    ),
 ]
 
 

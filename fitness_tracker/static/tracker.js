@@ -1,7 +1,7 @@
 // The component behind the whole page.
 
 import * as api from './api.js';
-import { berlinDay, germanDate } from './dates.js';
+import { berlinDay, followDate, germanDate } from './dates.js';
 import { content, MAX_SETS, newSet, toForm, toWorkout } from './form.js';
 import { germanNumber } from './numbers.js';
 
@@ -16,8 +16,14 @@ import { germanNumber } from './numbers.js';
  */
 const byName = (a, b) => a.name.localeCompare(b.name, 'de');
 
+// A double tap must not answer a question, or save over a value, that nobody has
+// read yet.
+const READING_TIME = 400; // milliseconds
+
 // Getters need their type written down: TypeScript cannot work it out from `this`.
 export function createTracker() {
+  let settle = () => {}; // answers the question that is open
+
   return {
     // Only for the type check: it adds nothing, Alpine provides these itself.
     .../** @type {AlpineMagics} */ ({}),
@@ -27,6 +33,7 @@ export function createTracker() {
     exercises: /** @type {Exercise[]} */ ([]),
     exercisesLoaded: false,
     selectedId: /** @type {number | null} */ (null),
+    weightShown: false, // "Körpergewicht" is chosen in the tab "Fortschritt"
     workouts: /** @type {Workout[]} */ ([]),
     loaded: false, // the history of the selected exercise
     loadError: '',
@@ -41,6 +48,8 @@ export function createTracker() {
     message: '',
     failed: false,
     dialog: { question: '', yes: '', no: '' },
+    fresh: false, // there is something new to read: taps are ignored
+    freshTimer: 0,
     busy: false, // a user action is running
     timer: 0, // hides the message
     turn: 0, // of reload(), so that only the latest one counts
@@ -190,6 +199,7 @@ export function createTracker() {
 
     /** @param {number | null} id */
     async show(id) {
+      if (id !== null) this.weightShown = false;
       this.clear(id);
       await this.reload();
     },
@@ -202,7 +212,7 @@ export function createTracker() {
     followDay() {
       this.today = berlinDay();
       const { form } = this;
-      if (form && !form.id && !form.frozen) form.date = form.filledDate = this.today;
+      if (form) followDate(form, this.today);
     },
 
     /**
@@ -232,21 +242,46 @@ export function createTracker() {
      */
     ask(question, yes, no) {
       const dialog = this.$refs.confirm;
+      // The event 'close' comes with the next frame. A late one of the question
+      // before must not answer this one.
+      settle();
       this.dialog = { question, yes, no };
       dialog.returnValue = '';
       dialog.showModal();
+      this.ignoreTaps();
       return new Promise((resolve) => {
-        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true });
+        const closed = () => { if (!dialog.open) settle(); };
+        settle = () => {
+          settle = () => {};
+          dialog.removeEventListener('close', closed);
+          resolve(dialog.returnValue === 'yes');
+        };
+        dialog.addEventListener('close', closed);
       });
     },
 
-    async mayDrop() {
-      return !this.dirty || this.ask('Nicht gespeicherte Eingaben verwerfen?', 'Verwerfen', 'Nein');
+    ignoreTaps() {
+      this.fresh = true;
+      clearTimeout(this.freshTimer);
+      this.freshTimer = setTimeout(() => { this.fresh = false; }, READING_TIME);
     },
 
-    /** @param {HTMLSelectElement} select */
-    showSelection(select) {
-      const value = String(this.selectedId ?? '');
+    /** @param {MouseEvent} event On a button that ignores early taps. */
+    guardTap(event) {
+      // The keyboard clicks with detail 0.
+      if (this.fresh && event.detail) event.preventDefault();
+    },
+
+    async mayDrop() {
+      return !this.dirty || this.ask('Nicht gespeicherte Eingaben im Training verwerfen?', 'Verwerfen', 'Nein');
+    },
+
+    /**
+     * @param {HTMLSelectElement} select
+     * @param {boolean} [weight] It shows "Körpergewicht", whatever is selected.
+     */
+    showSelection(select, weight = false) {
+      const value = weight ? 'weight' : String(this.selectedId ?? '');
       this.exercises.map((exercise) => exercise.id); // run again when the list changes
       this.$nextTick(() => { select.value = value; });
     },
@@ -275,7 +310,9 @@ export function createTracker() {
 
     async acceptSuggestion() {
       const exercise = /** @type {Exercise} */ (this.suggestion);
-      if (exercise.id !== this.selectedId) {
+      if (exercise.id === this.selectedId) {
+        this.weightShown = false;
+      } else {
         if (!await this.mayDrop()) return;
         if (!this.exercises.some(({ id }) => id === exercise.id)) {
           this.exercises = [...this.exercises, exercise].sort(byName);

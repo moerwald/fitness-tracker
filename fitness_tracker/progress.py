@@ -1,13 +1,11 @@
 """The values of the progress chart: one point for each day with a workout."""
 
-import calendar
-from datetime import date
-
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from fitness_tracker.dependencies import Database, Id, Today
 from fitness_tracker.exercises import require_exercise
+from fitness_tracker.time_ranges import in_ranges
 from fitness_tracker.validation import Model
 
 
@@ -24,13 +22,6 @@ class Point(Model):
 class Progress(Model):
     without_weight: bool  # there are workouts, and all their sets have 0 kg
     points: list[Point]  # oldest day first
-
-
-def _months_back(day: date, months: int) -> date:
-    """The same day of an earlier month, or its last day if it is shorter."""
-    year, month = divmod(day.year * 12 + day.month - 1 - months, 12)
-    last = calendar.monthrange(year, month + 1)[1]
-    return date(year, month + 1, min(day.day, last))
 
 
 # JSONResponse: FastAPI's default writes some numbers differently (1e-7).
@@ -52,17 +43,13 @@ def exercise_progress(exercise_id: Id, database: Database, today: Today) -> Prog
             """,
             (exercise_id,),
         ).fetchall()  # see exercises.list_exercises
-    # The first day of a range counts too.
-    first_of_3_months = _months_back(today, 3).isoformat()
-    first_of_1_year = _months_back(today, 12).isoformat()
     points = [
         Point(
             date=row["day"],
             top_weight=row["top_weight"],
             volume=row["volume"],
             max_reps=row["max_reps"],
-            in_3_months=row["day"] >= first_of_3_months,
-            in_1_year=row["day"] >= first_of_1_year,
+            **in_ranges(row["day"], today),
         )
         for row in rows
     ]

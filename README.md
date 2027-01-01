@@ -1,6 +1,6 @@
 # fitness-tracker
 
-A gym tracker for one person, made for the phone. You log one exercise at a time (date, weight and reps for each set, optional note), see the history of each exercise and a chart of your progress. The text in the app is German.
+A gym tracker for one person, made for the phone. You log one exercise at a time (date, weight and reps for each set, optional note), see the history of each exercise and a chart of your progress. You can also log your body weight, one value per day, and see how it changes. The text in the app is German.
 
 ## Start
 

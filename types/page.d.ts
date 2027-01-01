@@ -2,7 +2,7 @@
 
 /** What Alpine adds to every component. */
 interface AlpineMagics {
-  $refs: { canvas: HTMLCanvasElement; confirm: HTMLDialogElement; formCard: HTMLElement };
+  $refs: { confirm: HTMLDialogElement; formCard: HTMLElement };
   $nextTick(callback: () => void): void;
   $watch(property: string, callback: (value: string, before: string) => void): void;
 }

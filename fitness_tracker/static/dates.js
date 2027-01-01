@@ -18,6 +18,17 @@ export function berlinDay() {
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
+/**
+ * The date of an untouched form for something new follows the current day
+ * (TRAINING-17). The first input freezes it.
+ *
+ * @param {{ id: number | null, frozen: boolean, date: string, filledDate: string }} form
+ * @param {string} today
+ */
+export function followDate(form, today) {
+  if (!form.id && !form.frozen) form.date = form.filledDate = today;
+}
+
 /** @param {string} iso A date as YYYY-MM-DD. */
 export function germanDate(iso) {
   return iso ? iso.split('-').reverse().join('.') : '';

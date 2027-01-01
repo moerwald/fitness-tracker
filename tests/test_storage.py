@@ -50,3 +50,27 @@ def test_training_12_database_itself_rejects_a_duplicate(
 
     with sqlite3.connect(db_path) as conn, pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO exercise (name, name_key) VALUES ('x', 'überzug')")
+
+
+def test_training_19_data_of_the_previous_version_is_kept(
+    db_path: Path, clock: Clock
+) -> None:
+    """A database of schema version 1, before body weight (0003)."""
+    with sqlite3.connect(db_path) as conn:
+        for statement in MIGRATIONS[0]:
+            conn.execute(statement)
+        conn.execute("INSERT INTO exercise VALUES (1, 'Latzug', 'latzug')")
+        conn.execute("INSERT INTO workout VALUES (1, 1, '2026-10-05', 'alt', NULL)")
+        conn.execute("INSERT INTO workout_set VALUES (1, 0, 62.5, 15)")
+        conn.execute("PRAGMA user_version = 1")
+
+    client = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
+
+    assert history(client, {"id": 1}) == [
+        {
+            "id": 1,
+            "date": "2026-10-05",
+            "note": "alt",
+            "sets": [{"weight": 62.5, "reps": 15}],
+        }
+    ]
