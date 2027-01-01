@@ -10,6 +10,7 @@
   <!-- All that app.js imports, so that the browser asks for them at once.
        `npm run lint` checks that none is missing. -->
   <link rel="modulepreload" href="/static/tracker.js">
+  <link rel="modulepreload" href="/static/account.js">
   <link rel="modulepreload" href="/static/api.js">
   <link rel="modulepreload" href="/static/dates.js">
   <link rel="modulepreload" href="/static/form.js">
@@ -24,7 +25,11 @@
 <body>
 <main x-data="tracker" x-cloak @visibilitychange.document="onVisibility()" @pageshow.window="onReturn($event)"
       :class="[tab, weightShown && 'weight']">
-  <h1>Fitness-Tracker</h1>
+  <div class="title">
+    <h1>Fitness-Tracker</h1>
+    <button type="button" class="menu" x-ref="menuButton" aria-haspopup="dialog"
+            :class="{ hidden: access !== 'in' }" @click="openMenu()">Menü</button>
+  </div>
 
   <template x-if="access === 'setup'">
     <section class="card">
@@ -42,9 +47,10 @@
     <!-- A password manager stores a name with each password. -->
     <input class="offscreen" type="text" name="username" autocomplete="username" value="Fitness-Tracker"
            readonly tabindex="-1" aria-hidden="true">
+    <p id="input-kept" x-show="unsaved()">Nicht gespeichert. Deine Eingaben sind nach dem Anmelden noch da.</p>
     <label>Passwort
       <input x-ref="password" type="password" name="password" autocomplete="current-password"
-             x-model="passwordInput">
+             x-model="passwordInput" :aria-describedby="unsaved() ? 'input-kept' : false">
     </label>
     <p class="error" role="alert" x-show="loginError" x-text="loginError"></p>
     <button class="primary" :disabled="loggingIn">Anmelden</button>
@@ -283,15 +289,46 @@
   </template>
   </div>
   </div>
-
-  <!-- Not below the chart of an exercise: that fits on the screen (PROGRESS-12). -->
-  <div class="row account" x-show="!(tab === 'progress' && !weightShown)">
-    <button type="button" @click="logOut()" :disabled="busy">Abmelden</button>
-    <button type="button" @click="logOutEverywhere()" :disabled="busy">Überall abmelden</button>
-  </div>
   </div>
 
   <div class="toast" role="status" x-show="message && access === 'in'" x-text="message" :class="{ failed }" @click="message = ''"></div>
+
+  <dialog x-ref="menuDialog" aria-label="Menü" @cancel.prevent="closeMenu()">
+    <div class="stack">
+      <button type="button" @click="openPassword()" :disabled="busy">Passwort ändern</button>
+      <button type="button" @click="closeMenu(); logOut()" :disabled="busy">Abmelden</button>
+      <button type="button" @click="closeMenu(); logOutEverywhere()" :disabled="busy">Überall abmelden</button>
+      <button type="button" @click="closeMenu()">Abbrechen</button>
+    </div>
+  </dialog>
+
+  <!-- The fields exist only while the window is open: then nothing of what was
+       typed stays. -->
+  <dialog x-ref="passwordDialog" aria-labelledby="password-title"
+          @cancel.prevent="closePassword()" @close="forgetPasswords()">
+    <template x-if="changing">
+      <form class="stack" method="post" novalidate @submit.prevent="changePassword()">
+        <h2 id="password-title">Passwort ändern</h2>
+        <!-- A password manager stores a name with each password. -->
+        <input class="offscreen" type="text" name="username" autocomplete="username" value="Fitness-Tracker"
+               readonly tabindex="-1" aria-hidden="true">
+        <label>Altes Passwort
+          <input type="password" name="old-password" autocomplete="current-password" x-model="oldPassword" autofocus>
+        </label>
+        <label>Neues Passwort
+          <input type="password" name="new-password" autocomplete="new-password" x-model="newPassword">
+        </label>
+        <label>Neues Passwort wiederholen
+          <input type="password" name="new-password-again" autocomplete="new-password" x-model="newPasswordAgain">
+        </label>
+        <p class="error" role="alert" x-show="changeError" x-text="changeError"></p>
+        <div class="row">
+          <button type="button" @click="closePassword()">Abbrechen</button>
+          <button class="primary grow" :disabled="busy">Speichern</button>
+        </div>
+      </form>
+    </template>
+  </dialog>
 
   <dialog x-ref="confirm">
     <form method="dialog">

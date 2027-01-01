@@ -40,6 +40,10 @@ main {
 }
 
 h1 { font-size: 1.4rem; margin: 0 0 0.5rem; }
+/* Not in the line but over the margins: the title line keeps its height, so that
+   a new workout still fits on the screen (TRAINING-10, LOGIN-13). */
+.title { position: relative; }
+.title .menu { position: absolute; top: 50%; right: 0; translate: 0 -50%; min-height: 2.75rem; }
 h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
 h3 { font-size: 1.05rem; margin: 0; }
 h1, h2, h3, p, li, .wrap, option { overflow-wrap: anywhere; }
@@ -56,8 +60,6 @@ h1, h2, h3, p, li, .wrap, option { overflow-wrap: anywhere; }
 .row.nowrap { flex-wrap: nowrap; }
 .stack .row { margin-top: 0; }
 .grow { flex: 1; }
-.account { justify-content: center; margin-top: 2rem; font-size: 0.9375rem; }
-.account button { background: none; }
 /* Not display: none, so that a password manager still sees it. */
 .offscreen { position: absolute; left: -100vw; width: 1px; }
 .plain { border: 0; margin: 0; padding: 0; min-width: 0; }
@@ -196,3 +198,6 @@ dialog {
 
 dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 dialog .row { justify-content: flex-end; }
+dialog .stack { margin-top: 0; }
+dialog h2 { margin: 0; }
+.stack > p { margin: 0; }

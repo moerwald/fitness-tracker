@@ -1,6 +1,6 @@
 # Plan 0005: Login
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Specification:** [0005-login.spec.md](../specs/0005-login.spec.md)
 - **Decision record:** [0006-login.adr.md](../adr/0006-login.adr.md)
 
