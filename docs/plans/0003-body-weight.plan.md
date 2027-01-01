@@ -1,6 +1,6 @@
 # Plan 0003: Body weight
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Specification:** [0003-body-weight.spec.md](../specs/0003-body-weight.spec.md)
 
 ## Goal

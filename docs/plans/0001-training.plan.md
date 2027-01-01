@@ -1,6 +1,6 @@
 # Plan 0001: Training
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Specification:** [0001-training.spec.md](../specs/0001-training.spec.md)
 
 ## Goal

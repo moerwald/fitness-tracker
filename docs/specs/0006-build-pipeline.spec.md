@@ -1,6 +1,6 @@
 # Specification 0006: Build pipeline
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Plan:** [0006-build-pipeline.plan.md](../plans/0006-build-pipeline.plan.md)
 
 A **check** is one part of the pipeline that GitHub shows as passed or failed. The pipeline **passes** when all checks pass.
