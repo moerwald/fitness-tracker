@@ -326,7 +326,8 @@ def test_weight_9_change_a_value_and_ask_for_a_taken_date(app: Page) -> None:
     expect(dialog(app)).to_contain_text(values_text("82,4", "79,5"))
     answer(app, "Nein")
     assert stored(app) == [82.4, 79.5]
-    button(app, "Änderung speichern").click()
+    expect(app.locator("#weight-form fieldset")).to_be_enabled()
+    button(app, "Änderung speichern").press("Enter")
     answer(app, "Ersetzen")
 
     expect(history(app)).to_have_count(1)
@@ -408,7 +409,8 @@ def test_weight_13_changed_elsewhere_while_changing_it_here(app: Page) -> None:
     expect(dialog(app)).to_be_hidden()
     expect(weight_input(app)).to_have_value("81")
     assert stored(app) == [80]
-    button(app, "Änderung speichern").click()
+    expect(app.locator("#weight-form fieldset")).to_be_enabled()
+    button(app, "Änderung speichern").press("Enter")
     expect(history(app)).to_contain_text(["81 kg"])
 
 
@@ -422,7 +424,8 @@ def test_weight_13_date_changed_elsewhere_is_kept(app: Page) -> None:
     button(app, "Änderung speichern").click()
     message = app.locator("#weight-form").get_by_role("alert")
     expect(message).to_contain_text("inzwischen geändert")
-    button(app, "Änderung speichern").click()
+    expect(app.locator("#weight-form fieldset")).to_be_enabled()
+    button(app, "Änderung speichern").press("Enter")
 
     yesterday = german(today() - timedelta(days=1))
     expect(history(app)).to_contain_text([re.compile(f"{yesterday}\\s+81 kg")])
