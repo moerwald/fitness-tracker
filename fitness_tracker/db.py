@@ -1,7 +1,7 @@
 import os
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data" / "fitness-tracker.db"
@@ -78,8 +78,23 @@ def path_from_env() -> Path:
     return Path(os.environ.get("FITNESS_TRACKER_DB") or DEFAULT_PATH)
 
 
+def _make_private(path: Path) -> None:
+    """Only the user of the app can read the database (HOST-8), also a file that
+    exists already. SQLite gives a new side file the rights of the database."""
+    # O_EXCL: an existing file is not opened, because closing it would drop the
+    # locks that SQLite holds on it in this process.
+    with suppress(FileExistsError):
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        file = path.with_name(path.name + suffix)
+        with suppress(FileNotFoundError):
+            if file.stat().st_mode & 0o077:
+                file.chmod(0o600)
+
+
 def migrate(path: Path) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _make_private(path)
     # Closing without COMMIT rolls back, so a failed migration changes nothing.
     with closing(sqlite3.connect(path, isolation_level=None)) as conn:
         conn.execute("BEGIN IMMEDIATE")

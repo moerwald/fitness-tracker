@@ -1,4 +1,5 @@
 # Run the app on your own computer: docker compose up --build -d
+# The server uses the same file (server/setup.sh).
 name: fitness-tracker
 
 services:
@@ -6,8 +7,13 @@ services:
     build: .
     image: fitness-tracker
     pull_policy: never # built here, never downloaded
-    # Only this computer: HTTPS is missing (0007). ci/container.py uses another
-    # port for its test app.
+    environment:
+      # The name of the server's address, such as fitness.tail1234.ts.net
+      # (HOST-3). The setup of a server writes it to .env. Empty: this computer.
+      FITNESS_TRACKER_HOST: ${FITNESS_TRACKER_HOST:-}
+    # Only this computer. On a server, Tailscale Serve brings HTTPS to this port.
+    # Never publish it on other addresses: Docker bypasses the firewall.
+    # ci/container.py uses another port for its test app.
     ports:
       - "127.0.0.1:${FITNESS_TRACKER_PORT:-8000}:8000"
     volumes:
