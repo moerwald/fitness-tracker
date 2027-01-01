@@ -50,6 +50,27 @@ MIGRATIONS = [
         )
         """,
     ),
+    (
+        # The one password (0005), and how many wrong ones came in a row. Times
+        # are seconds since 1970.
+        """
+        CREATE TABLE login (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            password_hash TEXT NOT NULL,
+            failures INTEGER NOT NULL DEFAULT 0,
+            blocked_until REAL NOT NULL DEFAULT 0
+        )
+        """,
+        # One row for each device that is logged in. Only a hash of the cookie's
+        # value is stored. `secure`: the login came over HTTPS.
+        """
+        CREATE TABLE session (
+            token_hash TEXT PRIMARY KEY,
+            last_seen REAL NOT NULL,
+            secure INTEGER NOT NULL
+        )
+        """,
+    ),
 ]
 
 

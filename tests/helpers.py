@@ -1,8 +1,12 @@
 from datetime import UTC, datetime
+from functools import cache
+from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
 from httpx2 import Response
+
+from fitness_tracker import db, login
 
 TODAY = "2026-12-30"
 
@@ -16,6 +20,31 @@ class Clock:
 
     def __call__(self) -> datetime:
         return self.now
+
+
+# The password of the tests.
+PASSPHRASE = "Hantelbank im Keller 12"
+
+
+@cache
+def _stored_hash() -> str:
+    """Computed once: one check takes a while."""
+    return login.hash_password(PASSPHRASE)
+
+
+def log_in(client: TestClient, db_path: Path) -> None:
+    """For the tests of the other features: a password, and this client is logged
+    in. The session is from the year 2100, so that a test can move its clock by
+    years. The login itself is tested in test_login.py."""
+    future = datetime(2100, 1, 1, tzinfo=UTC).timestamp()
+    with db.connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO login (id, password_hash) VALUES (1, ?)",
+            (_stored_hash(),),
+        )
+        token = login.create_session(conn, future, False, _stored_hash())
+    assert token is not None
+    client.cookies.set(login.COOKIE, token)
 
 
 def sets(*pairs: tuple[object, object]) -> list[Set]:
