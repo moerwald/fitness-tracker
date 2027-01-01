@@ -17,6 +17,7 @@ MIN_WEIGHT = 20
 MAX_WEIGHT = 400
 # As typed: a comma or a point is the decimal sign.
 TYPED_NUMBER = re.compile(r"-?([0-9]+([.,][0-9]*)?|[.,][0-9]+)")
+STORED_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _check_weight(value: object) -> float:
@@ -32,10 +33,8 @@ def _check_weight(value: object) -> float:
     return float(value)
 
 
-def _check_replaces(value: object) -> float | None:
-    """The stored weight that the user has agreed to replace."""
-    if value is None:
-        return None
+def _check_stored_weight(value: object) -> float:
+    """A weight that the page has got from the server."""
     # Compared before it becomes a float, which a huge whole number cannot.
     if type(value) not in (int, float):
         raise ValueError(INVALID_REQUEST)
@@ -45,11 +44,34 @@ def _check_replaces(value: object) -> float | None:
     return float(value)
 
 
+def _check_replaces(value: object) -> float | None:
+    """The stored weight that the user has agreed to replace."""
+    return None if value is None else _check_stored_weight(value)
+
+
+def _check_stored_day(value: object) -> str:
+    """A day that the page has got from the server."""
+    if not isinstance(value, str) or not STORED_DAY.fullmatch(value):
+        raise ValueError(INVALID_REQUEST)
+    return value
+
+
 # The order of the fields is the order of the checks.
 class BodyWeightIn(InputModel):
     date: Day
     weight: Annotated[float, BeforeValidator(_check_weight)]
     replaces: Annotated[float | None, BeforeValidator(_check_replaces)]
+
+
+class ShownIn(InputModel):
+    """The value to change or delete, as the user has seen it."""
+
+    shown_date: Annotated[str, BeforeValidator(_check_stored_day)]
+    shown_weight: Annotated[float, BeforeValidator(_check_stored_weight)]
+
+
+class ChangeIn(ShownIn, BodyWeightIn):  # the fields of BodyWeightIn come first
+    pass
 
 
 class Stored(Model):
@@ -72,6 +94,11 @@ class ReplaceError(Error):
     stored: Stored
 
 
+class ChangedError(Error):
+    # Not `stored`: that is the other value of a day, which can be replaced.
+    current: Stored
+
+
 def _not_found() -> ApiError:
     return ApiError("Diesen Wert gibt es nicht mehr.", 404)
 
@@ -80,20 +107,36 @@ def _german(weight: float) -> str:
     return f"{weight:.2f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
+def _german_day(day: str) -> str:
+    return ".".join(reversed(day.split("-")))
+
+
 def _ask(stored: Stored, new: float) -> ApiError:
     """The question whether the stored value of a day should be replaced."""
-    day = ".".join(reversed(stored.date.split("-")))
     message = (
-        f"Körpergewicht am {day}: {_german(stored.weight)} kg sind gespeichert."
+        f"Körpergewicht am {_german_day(stored.date)}:"
+        f" {_german(stored.weight)} kg sind gespeichert."
         f" Durch {_german(new)} kg ersetzen?"
     )
     return ApiError(ReplaceError(message=message, stored=stored), 409)
 
 
-def _require(conn: sqlite3.Connection, weight_id: int) -> None:
-    query = "SELECT 1 FROM body_weight WHERE id = ?"
-    if not conn.execute(query, (weight_id,)).fetchone():
+def _current(conn: sqlite3.Connection, weight_id: int) -> Stored:
+    query = "SELECT id, day AS date, weight FROM body_weight WHERE id = ?"
+    row = conn.execute(query, (weight_id,)).fetchone()
+    if not row:
         raise _not_found()
+    return Stored.model_validate(dict(row))
+
+
+def _require_shown(current: Stored, request: ShownIn) -> None:
+    """Refuses to touch a value that the user has not seen (WEIGHT-13)."""
+    if (current.date, current.weight) != (request.shown_date, request.shown_weight):
+        message = (
+            f"Dieser Wert wurde inzwischen geändert: {_german(current.weight)} kg am"
+            f" {_german_day(current.date)}. Es wurde nichts verändert."
+        )
+        raise ApiError(ChangedError(message=message, current=current), 409)
 
 
 def _store(conn: sqlite3.Connection, own_id: int | None, new: BodyWeightIn) -> Saved:
@@ -168,16 +211,21 @@ def change_body_weight(
     weight_id: Id, body: dict[Any, Any], database: Database, today: Today
 ) -> Saved:
     with database() as conn:
-        _require(conn, weight_id)  # 404 before anything about the body
-        new = read(BodyWeightIn, body, {"today": today})  # without the write lock
+        _current(conn, weight_id)  # 404 before anything about the body
+        new = read(ChangeIn, body, {"today": today})  # without the write lock
         conn.execute("BEGIN IMMEDIATE")
-        _require(conn, weight_id)  # it can have been deleted meanwhile
+        current = _current(conn, weight_id)  # it can have changed meanwhile
+        if (current.date, current.weight) == (new.date, new.weight):
+            return Saved(id=weight_id)  # saved already, as after a lost answer
+        _require_shown(current, new)
         return _store(conn, weight_id, new)
 
 
 @router.delete("/api/body-weights/{weight_id}", status_code=204)
-def delete_body_weight(weight_id: Id, database: Database) -> None:
+def delete_body_weight(weight_id: Id, body: dict[Any, Any], database: Database) -> None:
     with database() as conn:
-        cursor = conn.execute("DELETE FROM body_weight WHERE id = ?", (weight_id,))
-        if not cursor.rowcount:
-            raise _not_found()
+        _current(conn, weight_id)
+        shown = read(ShownIn, body)
+        conn.execute("BEGIN IMMEDIATE")
+        _require_shown(_current(conn, weight_id), shown)
+        conn.execute("DELETE FROM body_weight WHERE id = ?", (weight_id,))

@@ -29,6 +29,11 @@ import { setServerTime } from './dates.js';
  * @property {number} [replaces] The stored value that may be replaced.
  */
 /**
+ * The value to change or delete, as the user has seen it.
+ *
+ * @typedef {{ shown_date: string, shown_weight: number }} ShownWeight
+ */
+/**
  * A workout as it is sent: unreadable input goes as typed, see numbers.js.
  *
  * @typedef {object} WorkoutInput
@@ -47,6 +52,7 @@ import { setServerTime } from './dates.js';
  * @property {Exercise} [existing] The exercise that already has the name.
  * @property {number} [id] The workout that the form has already created.
  * @property {StoredWeight} [stored] The other body weight of the day.
+ * @property {StoredWeight} [current] What is stored now instead of the shown value.
  */
 
 /**
@@ -155,13 +161,14 @@ export const addBodyWeight = (entry) => api('POST', '/api/body-weights', entry);
 
 /**
  * @param {number} id
- * @param {BodyWeightInput} entry
+ * @param {BodyWeightInput & ShownWeight} entry
  * @returns {Promise<{ id: number }>}
  */
 export const changeBodyWeight = (id, entry) => api('PUT', `/api/body-weights/${id}`, entry);
 
 /**
  * @param {number} id
+ * @param {ShownWeight} shown
  * @returns {Promise<null>}
  */
-export const deleteBodyWeight = (id) => api('DELETE', `/api/body-weights/${id}`);
+export const deleteBodyWeight = (id, shown) => api('DELETE', `/api/body-weights/${id}`, shown);

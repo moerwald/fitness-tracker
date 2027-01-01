@@ -165,7 +165,7 @@
   <div id="panel-progress" role="tabpanel" aria-labelledby="tab-progress"
        x-data="progress" x-show="tab === 'progress'" x-effect="follow(tab, subject, storing)"
        @visibilitychange.document="onVisibility()">
-  <div x-data="bodyweight" x-effect="tend(today, pointsOf, weightShown)">
+  <div x-data="bodyweight" x-effect="tend(today, pointsOf, weightShown, points)">
   <section class="card">
     <select aria-label="Übung" :aria-label="weightShown ? 'Übung oder Körpergewicht' : 'Übung'"
             x-effect="showSelection($el, weightShown)" @change="selectSubject($el)"

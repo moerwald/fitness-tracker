@@ -6,6 +6,7 @@ day for all tests, so each test starts without any.
 
 import re
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
@@ -28,7 +29,20 @@ URL = "/api/body-weights"
 @pytest.fixture(autouse=True)
 def no_values(app: Page) -> None:
     for entry in app.request.get(URL).json():
-        assert app.request.delete(f"{URL}/{entry['id']}").ok
+        assert app.request.delete(f"{URL}/{entry['id']}", data=shown(entry)).ok
+
+
+def shown(entry: dict[str, Any]) -> dict[str, Any]:
+    """What a page sends with a change or a deletion of this value."""
+    return {"shown_date": entry["date"], "shown_weight": entry["weight"]}
+
+
+def change_elsewhere(page: Page, weight: float, days_ago: int = 0) -> None:
+    """Another device changes the only value."""
+    [entry] = page.request.get(URL).json()
+    day = (today() - timedelta(days=days_ago)).isoformat()
+    body = {"date": day, "weight": weight, **shown(entry)}
+    assert page.request.put(f"{URL}/{entry['id']}", data=body).ok
 
 
 def store(page: Page, weight: float, days_ago: int = 0) -> None:
@@ -72,7 +86,8 @@ def dialog(page: Page) -> Locator:
 
 
 def answer(page: Page, name: str) -> None:
-    dialog(page).get_by_role("button", name=name, exact=True).click()
+    # With the keyboard: a tap would have to wait until the question can be read.
+    dialog(page).get_by_role("button", name=name, exact=True).press("Enter")
 
 
 def values_text(*weights: str) -> re.Pattern[str]:
@@ -326,6 +341,46 @@ def test_weight_11_and_progress_7_time_range_stays(app: Page) -> None:
 
     expect(chart(app)).to_have_accessible_name(re.compile("Ein Tag.*82,4 kg"))
     expect(button(app, "3 Monate")).to_have_attribute("aria-pressed", "true")
+
+
+def test_weight_13_changed_elsewhere_while_changing_it_here(app: Page) -> None:
+    store(app, 82.4)
+    open_weight(app)
+    history(app).first.get_by_role("button", name="Ändern").click()
+    weight_input(app).fill("81")
+    change_elsewhere(app, 80)
+    # The list is loaded again, but the form was opened with 82,4 kg.
+    app.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(history(app)).to_contain_text(["80 kg"])
+
+    button(app, "Änderung speichern").click()
+
+    message = app.locator("#weight-form").get_by_role("alert")
+    expect(message).to_contain_text("inzwischen geändert: 80 kg")
+    expect(dialog(app)).to_be_hidden()
+    expect(weight_input(app)).to_have_value("81")
+    assert stored(app) == [80]
+    button(app, "Änderung speichern").click()
+    expect(history(app)).to_contain_text(["81 kg"])
+
+
+def test_weight_13_changed_elsewhere_before_deleting_it_here(app: Page) -> None:
+    store(app, 82.4)
+    open_weight(app)
+    delete = history(app).first.get_by_role("button", name="Löschen")
+    expect(delete).to_be_visible()
+    change_elsewhere(app, 80, days_ago=1)
+
+    delete.click()
+    answer(app, "Löschen")
+
+    expect(app.get_by_text("inzwischen geändert: 80 kg")).to_be_visible()
+    yesterday = german(today() - timedelta(days=1))
+    expect(history(app)).to_contain_text([re.compile(f"{yesterday}\\s+80 kg")])
+    assert stored(app) == [80]
+    delete.click()
+    answer(app, "Löschen")
+    expect(history(app)).to_have_count(0)
 
 
 def test_weight_11_ranges_and_reading_a_point(app: Page) -> None:

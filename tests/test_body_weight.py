@@ -22,11 +22,24 @@ def save(
     return client.post(URL, json={"date": date, "weight": weight, **extra})
 
 
+def shown(client: TestClient, entry: int) -> dict[str, object]:
+    """What a page that is up to date sends with a change or a deletion."""
+    stored = next((e for e in entries(client) if e["id"] == entry), None)
+    # A deleted value: the page still has what it showed before.
+    date, weight = (stored["date"], stored["weight"]) if stored else (TODAY, 82.4)
+    return {"shown_date": date, "shown_weight": weight}
+
+
 def change(
     client: TestClient, entry: int, weight: object, date: object, **extra: object
 ) -> Response:
-    body = {"date": date, "weight": weight, **extra}
+    body = {"date": date, "weight": weight, **shown(client, entry), **extra}
     return client.put(f"{URL}/{entry}", json=body)
+
+
+def delete(client: TestClient, entry: int, **seen: object) -> Response:
+    body = seen or shown(client, entry)
+    return client.request("DELETE", f"{URL}/{entry}", json=body)
 
 
 def saved(client: TestClient, weight: float, date: str = TODAY) -> int:
@@ -277,9 +290,10 @@ def test_weight_9_yes_replaces_the_other_value(client: TestClient) -> None:
     saved(client, 82.4)
     entry = saved(client, 80, YESTERDAY)
     saved(client, 79, "2026-12-01")
+    seen = shown(client, entry)
 
     for _ in range(2):  # also when the first answer got lost
-        assert change(client, entry, 81.9, TODAY, replaces=82.4).is_success
+        assert change(client, entry, 81.9, TODAY, replaces=82.4, **seen).is_success
 
     assert history(client) == [(TODAY, 81.9), ("2026-12-01", 79)]
 
@@ -298,7 +312,7 @@ def test_weight_9_yes_is_only_for_the_value_that_was_shown(
 
 def test_weight_9_change_of_a_deleted_value_is_refused(client: TestClient) -> None:
     entry = saved(client, 82.4)
-    assert client.delete(f"{URL}/{entry}").is_success
+    assert delete(client, entry).is_success
 
     assert_error(change(client, entry, 81, TODAY), "nicht mehr", 404)
 
@@ -309,21 +323,110 @@ def test_weight_10_delete_removes_only_this_value(client: TestClient) -> None:
     entry = saved(client, 82.4)
     saved(client, 80, YESTERDAY)
 
-    assert client.delete(f"{URL}/{entry}").is_success
+    assert delete(client, entry).is_success
 
     assert history(client) == [(YESTERDAY, 80)]
-    assert_error(client.delete(f"{URL}/{entry}"), "nicht mehr", 404)
+    assert_error(delete(client, entry), "nicht mehr", 404)
 
 
 def test_weight_10_old_id_never_meets_a_newer_value(client: TestClient) -> None:
     gone = saved(client, 82.4)
-    assert client.delete(f"{URL}/{gone}").is_success
+    assert delete(client, gone).is_success
     saved(client, 80, YESTERDAY)  # entered after the deletion
 
-    assert_error(client.delete(f"{URL}/{gone}"), "nicht mehr", 404)
+    assert_error(delete(client, gone), "nicht mehr", 404)
     assert_error(change(client, gone, 81, TODAY), "nicht mehr", 404)
 
     assert history(client) == [(YESTERDAY, 80)]
+
+
+def test_weight_9_date_with_the_same_weight_is_not_asked(client: TestClient) -> None:
+    saved(client, 82.4)
+    entry = saved(client, 82.4, YESTERDAY)
+
+    assert change(client, entry, 82.4, TODAY).is_success
+
+    assert history(client) == [(TODAY, 82.4)]
+
+
+def assert_changed_elsewhere(response: Response, weight: str, day: str) -> None:
+    assert_error(response, "inzwischen geändert", 409)
+    assert f"{weight} kg am {day}" in response.json()["message"]
+    # Not the question whether another value should be replaced.
+    assert "ersetzen" not in response.json()["message"]
+    assert "stored" not in response.json()
+
+
+@pytest.mark.parametrize(
+    ("weight", "day", "text"),
+    [(80, TODAY, ("80", "30.12.2026")), (82.4, YESTERDAY, ("82,4", "29.12.2026"))],
+    ids=["weight changed", "date changed"],
+)
+def test_weight_13_value_changed_elsewhere_is_not_changed_or_deleted(
+    client: TestClient, weight: float, day: str, text: tuple[str, str]
+) -> None:
+    entry = saved(client, 82.4)
+    seen = shown(client, entry)
+    assert change(client, entry, weight, day).is_success  # on another device
+
+    assert_changed_elsewhere(change(client, entry, 81, TODAY, **seen), *text)
+    assert_changed_elsewhere(delete(client, entry, **seen), *text)
+
+    assert history(client) == [(day, weight)]
+
+
+def test_weight_13_nothing_is_written_not_even_the_agreed_replacement(
+    client: TestClient,
+) -> None:
+    saved(client, 79, YESTERDAY)
+    entry = saved(client, 82.4)
+    seen = shown(client, entry)
+    assert change(client, entry, 80, TODAY).is_success  # on another device
+
+    response = change(client, entry, 81, YESTERDAY, replaces=79, **seen)
+
+    assert_changed_elsewhere(response, "80", "30.12.2026")
+    assert history(client) == [(TODAY, 80), (YESTERDAY, 79)]
+
+
+def test_weight_13_works_after_the_current_value_was_seen(client: TestClient) -> None:
+    entry = saved(client, 82.4)
+    seen = shown(client, entry)
+    assert change(client, entry, 80, TODAY).is_success  # on another device
+    assert_error(change(client, entry, 81, TODAY, **seen), "inzwischen", 409)
+
+    assert change(client, entry, 81, TODAY).is_success
+    assert history(client) == [(TODAY, 81)]
+    assert delete(client, entry).is_success
+
+
+@pytest.mark.parametrize(
+    ("other", "weight", "day", "extra"),
+    [
+        (None, 81, TODAY, {}),
+        (None, 81, "2026-12-01", {}),
+        (79, 81, YESTERDAY, {"replaces": 79}),
+        (81, 81, YESTERDAY, {}),
+    ],
+    ids=["weight", "date", "date with a replacement", "date with the same weight"],
+)
+def test_weight_13_repeated_change_has_no_message(
+    client: TestClient,
+    other: float | None,
+    weight: float,
+    day: str,
+    extra: dict[str, object],
+) -> None:
+    if other:
+        saved(client, other, YESTERDAY)
+    entry = saved(client, 82.4)
+    seen = shown(client, entry)
+
+    for _ in range(2):  # the first answer got lost
+        response = change(client, entry, weight, day, **seen, **extra)
+        assert response.is_success, response.text
+
+    assert history(client) == [(day, weight)]
 
 
 @pytest.mark.parametrize(
