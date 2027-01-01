@@ -5,7 +5,9 @@
     python3 ci/container.py stop    # removes it, with its test data
 
 It uses its own project name and port 8765, so your own app and its data stay
-untouched.
+untouched. "start second" and "stop second" do the same for a second test app
+on port 8766 with its own data, so that two browser runs can run at the same
+time.
 The image "fitness-tracker" must exist (docker build -t fitness-tracker .).
 """
 
@@ -21,9 +23,10 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-PROJECT = "fitness-tracker-check"
+SECOND = sys.argv[2:] == ["second"]
+PROJECT = "fitness-tracker-check-second" if SECOND else "fitness-tracker-check"
 IMAGE = "fitness-tracker"
-PORT = "8765"  # not 8000, where your own app runs
+PORT = "8766" if SECOND else "8765"  # not 8000, where your own app runs
 URL = f"http://127.0.0.1:{PORT}"
 # The password of the test app. The app itself has none until one is set.
 TEST_PASSPHRASE = "only for the test app"
@@ -171,6 +174,9 @@ def check() -> None:
 
 if __name__ == "__main__":
     commands = {"check": check, "start": start, "stop": stop}
-    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+    words = 2 if SECOND else 1
+    if len(sys.argv) != 1 + words or sys.argv[1] not in commands:
+        sys.exit(__doc__)
+    if SECOND and sys.argv[1] == "check":  # it always uses the first app
         sys.exit(__doc__)
     commands[sys.argv[1]]()
