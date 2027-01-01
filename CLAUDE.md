@@ -83,6 +83,7 @@ npm run typecheck                                                               
 docker compose up --build -d                                                        # run in Docker, with the data on a volume
 docker build -t fitness-tracker . && python3 ci/container.py check                  # check the container
 python3 ci/container.py start                                                       # test app for the browser tests (stop: ... stop)
+uv run python -m fitness_tracker.set_password                                       # set or change the password
 uv run --group browser pytest browser_tests --browser chromium                      # browser tests (iPhone: --browser webkit --device "iPhone 15")
 ```
 
@@ -93,6 +94,8 @@ Set `FITNESS_TRACKER_DB` to try things without touching the real data in `data/`
 Server, in `fitness_tracker/`:
 
 - `app.py`: `create_app(db_path, clock)` puts the app together: security headers, error handlers, page and static files. Tests pass a temporary database and a fixed clock.
+- `login.py` (0005, ADR 0006): everything except `/`, `/static/` and `POST /api/login` needs a login. This is checked in one place, `refuse()`, before any route: a new route is protected without extra work, also outside `/api`. Do not add exceptions. `refuse()` also rejects changes that a browser says come from another website. `set_password.py` is the command that sets the password.
+- Tests of other features are logged in by `log_in()` in `tests/helpers.py` (the `client` fixture does it); browser tests by the `app` fixture, which shares one stored session. A test that logs out everywhere has to empty `stored_session`.
 - One router file per feature, with its Pydantic models and SQL: `exercises.py`, `workouts.py`, `progress.py` (the values of the chart of an exercise), `body_weight.py` (one value per day; replacing another value needs `replaces` with the stored weight that the user has seen, else 409). `time_ranges.py` says which time ranges of the charts a day belongs to. `db.py` has the schema and the transaction.
 - `dependencies.py`: routes get the database (`with database() as conn:` is one transaction), the clock (`Now`, `Today`) and path ids from FastAPI. "Today" comes only from that clock, converted to Europe/Berlin.
 - `validation.py`: the base of all models and the checks that features share. A request body arrives as a `dict` and is read with `read(Model, body)` from `errors.py`, after the route has looked for the 404. The exception is `rename_exercise`, which checks the name first. A check is a `BeforeValidator` that raises `ValueError` with the German message, so that Pydantic's own English messages never appear. The order of the fields is the order of the checks.
@@ -108,10 +111,11 @@ Server, in `fitness_tracker/`:
 
 Page, in `fitness_tracker/static/`, without a build step:
 
-- `index.html`, and ES modules by topic: `app.js` (entry, registers the component), `tracker.js` (the component), `progress.js` (the component of the tab "Fortschritt", inside it, with the charts), `weight.js` (the component for the body weight inside that one: selection, form and history), `plot.js` (the line chart), `form.js` (the workout form), `api.js` (server access: one typed function for each request), `dates.js`, `numbers.js`.
+- `index.html`, and ES modules by topic: `app.js` (entry, registers the component), `tracker.js` (the component), `login.js` (logging in and out, part of that component), `progress.js` (the component of the tab "Fortschritt", inside it, with the charts), `weight.js` (the component for the body weight inside that one: selection, form and history), `plot.js` (the line chart), `form.js` (the workout form), `api.js` (server access: one typed function for each request), `dates.js`, `numbers.js`.
 - `index.html` preloads every module that `app.js` imports, directly or indirectly, so that they load at once. `npm run lint` checks the list (`ci/modulepreload.mjs`).
 - Chart.js is in `vendor/` and is not in `index.html`: `plot.js` loads it when a chart is needed first, so that opening the app stays fast.
 - The tab "Fortschritt" fetches its values each time it is shown, but not while a workout is being saved or deleted (`store()` in `tracker.js`).
+- Every request goes through `api()` in `api.js`, which reports a 401 to `lock()`: the app is hidden, not removed, so that all input stays (LOGIN-7). Code that catches errors shows no message for status 401 (`run()`, `reload()`, `load()` in `progress.js`). Whatever shows data or input belongs inside the element with `x-show="access === 'in'"`. A new form with unsaved input must be counted in `unsaved()`, so that logging out asks first.
 - Types are JSDoc comments, checked by TypeScript (`tsconfig.json`). `types/page.d.ts` describes what is used of Alpine.js.
 - In the page, user actions go through `run()`, which disables the controls meanwhile. `reload()` fetches data again and never throws, so a failed reload is not mistaken for a failed save.
 - Alpine merges nested components: a name in an inner component silently replaces the same name of the tracker. A `form` or `dirty` in the progress component would switch off the protection of unsaved input. A form in the tab "Fortschritt" needs its own component with its own names, as in `weight.js`. `$refs` of an inner component are not visible to the outer one.
