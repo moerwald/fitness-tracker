@@ -1,6 +1,6 @@
 # Specification 0009: Workouts on two devices
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Plan:** [0009-two-devices.plan.md](../plans/0009-two-devices.plan.md)
 
 This adds to TRAINING-6 and TRAINING-7. It works like WEIGHT-13 for body weight.

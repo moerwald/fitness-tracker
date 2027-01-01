@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import Clock, add_exercise, history, log
+from helpers import Clock, add_exercise, history, log, log_in
 
 from fitness_tracker.app import create_app
 from fitness_tracker.db import MIGRATIONS
@@ -11,10 +11,12 @@ from fitness_tracker.db import MIGRATIONS
 
 def test_training_19_data_survives_a_restart(db_path: Path, clock: Clock) -> None:
     first = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
+    log_in(first, db_path)
     exercise = add_exercise(first)
     log(first, exercise, note="bleibt")
 
     second = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
+    second.cookies = first.cookies  # the same device, still logged in
 
     assert history(second, exercise)[0]["note"] == "bleibt"
     with sqlite3.connect(db_path) as conn:
@@ -38,7 +40,9 @@ def test_training_21_database_path_comes_from_the_environment(
     path = tmp_path / "neu" / "env.db"
     monkeypatch.setenv("FITNESS_TRACKER_DB", str(path))
 
-    add_exercise(TestClient(create_app(), base_url="http://127.0.0.1"))
+    client = TestClient(create_app(), base_url="http://127.0.0.1")
+    log_in(client, path)
+    add_exercise(client)
 
     assert path.exists()
 
@@ -65,6 +69,7 @@ def test_training_19_data_of_the_previous_version_is_kept(
         conn.execute("PRAGMA user_version = 1")
 
     client = TestClient(create_app(db_path, clock), base_url="http://127.0.0.1")
+    log_in(client, db_path)
 
     assert history(client, {"id": 1}) == [
         {

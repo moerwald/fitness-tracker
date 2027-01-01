@@ -10,9 +10,9 @@ You need [uv](https://docs.astral.sh/uv/).
 uv run uvicorn --factory fitness_tracker.app:create_app --host 127.0.0.1 --port 8000
 ```
 
-Then open <http://127.0.0.1:8000>.
+Then open <http://127.0.0.1:8000>. Before you can log in, [set a password](#password).
 
-There is no login yet. Keep `--host 127.0.0.1`, so that only your own computer can reach the app.
+Keep `--host 127.0.0.1`, so that only your own computer can reach the app. It is not ready for the internet: HTTPS and a limit for the size of requests are missing.
 
 ## Start in Docker
 
@@ -22,7 +22,7 @@ You need [Docker](https://docs.docker.com/get-docker/): Docker Desktop, or Docke
 docker compose up --build -d
 ```
 
-Then open <http://127.0.0.1:8000>. Only your own computer can reach it, because there is no login yet. Run the same command again after an update. `docker compose down` stops the app and keeps your data. **`docker compose down -v` deletes your data.**
+Then [set a password](#password) and open <http://127.0.0.1:8000>. Only your own computer can reach it: the app is not ready for the internet yet. Run the same command again after an update. `docker compose down` stops the app and keeps your data. **`docker compose down -v` deletes your data.**
 
 To update with the newest security fixes, get the new code and run:
 
@@ -30,9 +30,32 @@ To update with the newest security fixes, get the new code and run:
 docker compose build --pull --no-cache && docker compose up -d
 ```
 
+## Password
+
+One password protects all data. The app has none until you set it, and until then nobody gets in. Set it for the first time, and change it later, with this command:
+
+```sh
+uv run python -m fitness_tracker.set_password                   # without Docker
+docker compose exec app python -m fitness_tracker.set_password  # with Docker, while the app runs
+```
+
+It asks twice and shows nothing while you type. The password needs at least 12 characters. Changing it logs out all devices and ends a waiting time.
+
+A device stays logged in for 90 days after its last visit. After 5 wrong passwords in a row nobody can log in for a minute, and each further wrong one doubles the time, up to an hour. Devices that are logged in keep working.
+
+If you use another database file (`FITNESS_TRACKER_DB`), set the variable for the command too: the password is stored in that file.
+
+For scripts, `--stdin` reads the password from the first line of standard input. Do not write the password into the command itself: it would stay in the history of your command line.
+
+## A lost phone
+
+The app stays logged in on the phone, so the phone's own lock is the real protection. If you lose it, log out all devices: tap "Überall abmelden" on another device, or run the password command on the server. Make sure that you can reach the server without the phone, for example without a key or a code that only the phone has.
+
 ## Data
 
 All data is in one SQLite file, `data/fitness-tracker.db`. To use another file, set the environment variable `FITNESS_TRACKER_DB` to its path.
+
+The file also holds a hash of the password and of each login. Keep a copy of it as safe as the data.
 
 In Docker the file is on the volume `fitness-tracker_data`, separate from the `data/` folder.
 

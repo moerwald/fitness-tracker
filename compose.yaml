@@ -6,13 +6,17 @@ services:
     build: .
     image: fitness-tracker
     pull_policy: never # built here, never downloaded
-    # Only this computer: there is no login yet. ci/container.py uses another
+    # Only this computer: HTTPS is missing (0007). ci/container.py uses another
     # port for its test app.
     ports:
       - "127.0.0.1:${FITNESS_TRACKER_PORT:-8000}:8000"
     volumes:
       - data:/data
     restart: unless-stopped
+    # Every refused request is written to the log, which must not fill the disk.
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
     # The app can write to its data and to /tmp only, and has no special rights.
     read_only: true
     tmpfs: [/tmp]

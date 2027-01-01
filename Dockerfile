@@ -20,7 +20,8 @@ RUN apk upgrade --no-cache \
 WORKDIR /app
 COPY --from=build /app/.venv .venv
 COPY fitness_tracker fitness_tracker
-ENV FITNESS_TRACKER_DB=/data/fitness-tracker.db
+# PATH: so that "docker compose exec app python -m ..." finds the app's Python.
+ENV FITNESS_TRACKER_DB=/data/fitness-tracker.db PATH="/app/.venv/bin:$PATH"
 USER 10001
 EXPOSE 8000
 # 0.0.0.0 is inside the container only. Publish the port on 127.0.0.1.

@@ -212,6 +212,7 @@ export function createProgress() {
         if (mine !== turn || (refresh && error.offline && !this.outdated)) return;
         this.discard();
         this.loading = false;
+        if (error.status === 401) return; // the page asks for the password
         if (error.status === 404) {
           // Deleted elsewhere: show what is really there.
           this.tracker.notify(error.message, true);

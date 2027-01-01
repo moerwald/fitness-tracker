@@ -1,8 +1,13 @@
 from datetime import UTC, datetime
-from typing import Any
+from functools import cache
+from pathlib import Path
+from typing import Any, cast
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
+
+from fitness_tracker import db, login
 
 TODAY = "2026-12-30"
 
@@ -16,6 +21,37 @@ class Clock:
 
     def __call__(self) -> datetime:
         return self.now
+
+
+# The password of the tests.
+PASSPHRASE = "Hantelbank im Keller 12"
+
+
+@cache
+def _stored_hash() -> str:
+    """Computed once: one check takes a while."""
+    return login.hash_password(PASSPHRASE)
+
+
+def log_in(client: TestClient, db_path: Path) -> None:
+    """For the tests of the other features: a password, and this client is logged
+    in. Before each request its last visit is set to now, so that a test can move
+    the clock by years. The login itself is tested in test_login.py."""
+    clock = cast(FastAPI, client.app).state.clock
+    with db.connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO login (id, password_hash) VALUES (1, ?)",
+            (_stored_hash(),),
+        )
+        token = login.create_session(conn, clock().timestamp(), False, _stored_hash())
+    assert token is not None
+    client.cookies.set(login.COOKIE, token)
+
+    def visited_just_now(_request: object) -> None:
+        with db.connect(db_path) as conn:
+            conn.execute("UPDATE session SET last_seen = ?", (clock().timestamp(),))
+
+    client.event_hooks = {"request": [visited_just_now]}
 
 
 def sets(*pairs: tuple[object, object]) -> list[Set]:

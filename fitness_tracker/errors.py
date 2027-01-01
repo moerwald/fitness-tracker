@@ -16,8 +16,14 @@ class Error(Model):
 
 
 class ApiError(Exception):
-    def __init__(self, error: str | Error, status: int = 422):
+    def __init__(
+        self,
+        error: str | Error,
+        status: int = 422,
+        headers: dict[str, str] | None = None,
+    ):
         self.status = status
+        self.headers = headers
         self.body = Error(message=error) if isinstance(error, str) else error
 
 

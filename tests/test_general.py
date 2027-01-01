@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import Clock, add_exercise, assert_error, history, log
+from helpers import PASSPHRASE, Clock, add_exercise, assert_error, history, log
 
 INVALID = "Anfrage ist ungültig"
 
@@ -102,17 +102,23 @@ def test_training_16_works_without_a_time_zone_database(tmp_path: Path) -> None:
 import sys, zoneinfo
 from datetime import UTC, datetime
 from fastapi.testclient import TestClient
+from fitness_tracker import db
 from fitness_tracker.app import create_app
+from fitness_tracker.login import set_password
 
 assert zoneinfo.TZPATH == ()
 clock = lambda: datetime(2026, 6, 30, 22, tzinfo=UTC)
 app = create_app(sys.argv[1], clock)
 client = TestClient(app, base_url="http://127.0.0.1")
+with db.connect(sys.argv[1]) as conn:
+    set_password(conn, sys.argv[2])
+login = client.post("/api/login", json={"password": sys.argv[2]})
+assert login.status_code == 204, login.text
 exercise = client.post("/api/exercises", json={"name": "Latzug"}).json()
 print(client.get(f"/api/exercises/{exercise['id']}/template").json()["date"])
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, str(tmp_path / "tz.db")],
+        [sys.executable, "-c", script, str(tmp_path / "tz.db"), PASSPHRASE],
         env={**os.environ, "PYTHONTZPATH": ""},
         cwd=Path(__file__).parent.parent,
         capture_output=True,

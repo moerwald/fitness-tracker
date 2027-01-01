@@ -11,6 +11,7 @@ time.
 The image "fitness-tracker" must exist (docker build -t fitness-tracker .).
 """
 
+import http.cookiejar
 import json
 import os
 import subprocess
@@ -27,35 +28,42 @@ PROJECT = "fitness-tracker-check-second" if SECOND else "fitness-tracker-check"
 IMAGE = "fitness-tracker"
 PORT = "8766" if SECOND else "8765"  # not 8000, where your own app runs
 URL = f"http://127.0.0.1:{PORT}"
+# The password of the test app. The app itself has none until one is set.
+TEST_PASSPHRASE = "only for the test app"
 START_SECONDS = 30
 STATIC = Path(__file__).resolve().parent.parent / "fitness_tracker" / "static"
 
 
-def run(*command: str) -> str:
+# Keeps the session cookie. No proxy: the app is on this computer.
+BROWSER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+)
+
+
+def run(*command: str, stdin: str | None = None) -> str:
     env = {**os.environ, "FITNESS_TRACKER_PORT": PORT}
     result = subprocess.run(
-        command, check=True, stdout=subprocess.PIPE, text=True, env=env
+        command, check=True, input=stdin, stdout=subprocess.PIPE, text=True, env=env
     )
     return result.stdout.strip()
 
 
-def compose(*args: str) -> str:
-    return run("docker", "compose", "-p", PROJECT, *args)
+def compose(*args: str, stdin: str | None = None) -> str:
+    return run("docker", "compose", "-p", PROJECT, *args, stdin=stdin)
 
 
 def request(path: str, body: dict[str, Any] | None = None) -> tuple[str, str]:
     """Content type and text of the answer. Any error status raises."""
     data = None if body is None else json.dumps(body).encode()
     headers = {"Content-Type": "application/json"}
-    # No proxy: the app is on this computer.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     call = urllib.request.Request(URL + path, data=data, headers=headers)
-    with opener.open(call, timeout=5) as response:
+    with BROWSER.open(call, timeout=5) as response:
         return response.headers["Content-Type"], response.read().decode()
 
 
 def answers() -> bool:
-    """PIPELINE-6: the page with its files and the API."""
+    """PIPELINE-6: the page with its files."""
     content_type, page = request("/")
     if not content_type.startswith("text/html") or "Fitness-Tracker" not in page:
         return False
@@ -64,22 +72,38 @@ def answers() -> bool:
     # Every module of the page, also those that only other modules import.
     for script in STATIC.rglob("*.js"):
         request(f"/static/{script.relative_to(STATIC).as_posix()}")
-    return isinstance(json.loads(request("/api/exercises")[1]), list)
+    return True
 
 
-def start() -> None:
+def up() -> None:
     deadline = time.monotonic() + START_SECONDS
     compose("up", "--detach", "--no-build")
     problem = "the answer is not the app's"
     while time.monotonic() < deadline:
         try:
             if answers():
-                print("The page and the API answer.")
                 return
         except (OSError, ValueError) as error:
             problem = str(error)
         time.sleep(0.5)
     fail(f"The app did not answer within {START_SECONDS} seconds: {problem}")
+
+
+def start() -> None:
+    """Starts the app, sets the password of the test app and logs in."""
+    up()
+    try:
+        request("/api/exercises")
+        fail("The API answers without a login.")
+    except urllib.error.HTTPError as error:
+        if error.code != 401:
+            raise
+    command = ("python", "-m", "fitness_tracker.set_password", "--stdin")
+    compose("exec", "-T", "app", *command, stdin=f"{TEST_PASSPHRASE}\n")
+    request("/api/login", {"password": TEST_PASSPHRASE})
+    if not isinstance(json.loads(request("/api/exercises")[1]), list):
+        fail("The API does not answer after the login.")
+    print("The page and the API answer.")
 
 
 def fail(message: str) -> None:
@@ -122,7 +146,7 @@ def check_data_survives() -> None:
     compose("down")  # removes the container, keeps the volume
     if compose("ps", "--all", "--quiet", "app"):
         fail("The old container was not removed.")
-    start()
+    up()  # the password and the session are still there (LOGIN-3)
     if compose("ps", "--quiet", "app") == old:
         fail("The container was not replaced.")
     try:
