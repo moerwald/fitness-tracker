@@ -1,8 +1,8 @@
 # Plan 0007: Hosting
 
-- **Status:** Draft
-- **Specification:** follows after this plan is agreed
-- **Decision records:** [0003-hosting.adr.md](../adr/0003-hosting.adr.md), [0004-container-and-pipeline.adr.md](../adr/0004-container-and-pipeline.adr.md)
+- **Status:** Approved
+- **Specification:** [0007-hosting.spec.md](../specs/0007-hosting.spec.md), written part by part
+- **Decision records:** [0003-hosting.adr.md](../adr/0003-hosting.adr.md), [0004-container-and-pipeline.adr.md](../adr/0004-container-and-pipeline.adr.md), [0007-proxy.adr.md](../adr/0007-proxy.adr.md)
 
 ## Goal
 
@@ -64,9 +64,10 @@ Keys and passwords stay with the user and on the server. They are never in the r
 
 Server about 6 to 7 euros per month without tax, domain about 10 to 20 euros per year, storage less than 1 euro per month, e-mail service free.
 
-## Open points for the specification
+Until pull request 3, the server builds the app from the code in `main`, and an update is one command.
 
-- Which proxy: Caddy is the simplest, but limiting the number of requests needs an extra module. To be compared in a decision record.
+## Open points for the specification of the backup
+
 - Which storage in the EU, and how to prevent that somebody who has broken into the server can also delete the backups.
 
 ## Not in scope
