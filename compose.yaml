@@ -18,6 +18,7 @@ services:
       - "127.0.0.1:${FITNESS_TRACKER_PORT:-8000}:8000"
     volumes:
       - data:/data
+    # Also after an update of Docker, which a server installs by itself.
     restart: unless-stopped
     # Every refused request is written to the log, which must not fill the disk.
     logging:

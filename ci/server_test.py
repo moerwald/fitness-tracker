@@ -726,9 +726,37 @@ class Setup(Server):
         result = run("python3", "-c", script)
         self.assertEqual(0, result.returncode, result.stdout)
         self.assertIn("site=pkgs.tailscale.com", result.stdout)
+        self.assertIn("site=download.docker.com", result.stdout)
         codename = run("bash", "-c", ". /etc/os-release; echo $VERSION_CODENAME")
         self.assertIn(f"a={codename.stdout.strip()}-security", result.stdout)
         self.assertIn("True 02:30 1", result.stdout)
+
+    def test_host_6_docker_and_tailscale_update_without_questions(self) -> None:
+        self.setup_script("no")
+
+        # Asks unattended-upgrades itself: which packages it takes, and whether
+        # it would leave one out because of a question about a file.
+        script = """
+import apt_pkg, runpy, types
+apt_pkg.init()
+u = runpy.run_path("/usr/bin/unattended-upgrade")
+allowed = u["get_allowed_origins"]()
+for site in ("download.docker.com", "pkgs.tailscale.com", "packages.example.com"):
+    package = types.SimpleNamespace(
+        site=site, origin="x", label="x", archive="x", codename="x",
+        component="stable", trusted=True)
+    print(site, u["is_allowed_origin"](package, allowed))
+print("asks", u["dpkg_conffile_prompt"]())
+print(apt_pkg.config.value_list("DPkg::Options"))
+"""
+        result = run("python3", "-c", script)
+
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn("download.docker.com True", result.stdout)
+        self.assertIn("pkgs.tailscale.com True", result.stdout)
+        self.assertIn("packages.example.com False", result.stdout)
+        self.assertIn("asks False", result.stdout)
+        self.assertIn("'--force-confdef', '--force-confold'", result.stdout)
 
     def test_host_6_warns_while_the_access_to_tailscale_ends(self) -> None:
         self.state(key_expiry="2027-06-30T12:00:00Z")

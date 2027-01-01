@@ -162,8 +162,13 @@ updates_and_logs() {
   cat >/etc/apt/apt.conf.d/52fitness-tracker <<'END'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
-// Besides the security updates of Ubuntu: Tailscale.
+// Besides the security updates of Ubuntu: Tailscale and Docker. An update of
+// Docker stops the app for a short time; its restart policy starts it again.
 Unattended-Upgrade::Origins-Pattern:: "site=pkgs.tailscale.com";
+Unattended-Upgrade::Origins-Pattern:: "site=download.docker.com";
+// No question about a changed configuration file: keep ours, else the new one.
+// Without this, unattended-upgrades would leave such a package out.
+DPkg::Options { "--force-confdef"; "--force-confold"; };
 // If an update needs a restart: at night (time of the server, UTC).
 Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "02:30";
@@ -216,7 +221,7 @@ join_tailscale() {
     tailscale up --qr # the code helps at the console of the provider
   fi
   [[ $(tailscale_status BackendState) == Running ]] ||
-    die "Tailscale is not connected. Run this again."
+    die "Tailscale is not connected. Approve this server on the page Machines of Tailscale, if it waits there, and run this again."
   NAME=$(tailscale_status Self.DNSName)
   NAME=${NAME%.}
   [[ $NAME == *.* ]] ||
