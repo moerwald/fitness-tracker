@@ -1,6 +1,6 @@
 # Plan 0009: Workouts on two devices
 
-- **Status:** Draft
+- **Status:** Approved
 - **Specification:** [0009-two-devices.spec.md](../specs/0009-two-devices.spec.md)
 
 ## Goal
