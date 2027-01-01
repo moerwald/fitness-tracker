@@ -11,13 +11,12 @@ from pydantic import BeforeValidator
 from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
 from fitness_tracker.time_ranges import in_ranges
-from fitness_tracker.validation import Day, InputModel, Model
+from fitness_tracker.validation import STORED_DAY, Day, InputModel, Model
 
 MIN_WEIGHT = 20
 MAX_WEIGHT = 400
 # As typed: a comma or a point is the decimal sign.
 TYPED_NUMBER = re.compile(r"-?([0-9]+([.,][0-9]*)?|[.,][0-9]+)")
-STORED_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _check_weight(value: object) -> float:

@@ -1,6 +1,6 @@
 # Plan 0006: Build pipeline
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Specification:** [0006-build-pipeline.spec.md](../specs/0006-build-pipeline.spec.md)
 - **Decision record:** [0004-container-and-pipeline.adr.md](../adr/0004-container-and-pipeline.adr.md)
 

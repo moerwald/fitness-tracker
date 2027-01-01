@@ -1,6 +1,6 @@
 # Specification 0003: Body weight
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Plan:** [0003-body-weight.plan.md](../plans/0003-body-weight.plan.md)
 
 "Today" is the day in Europe/Berlin (TRAINING-16).

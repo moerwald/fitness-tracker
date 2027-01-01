@@ -1,6 +1,6 @@
 # Plan 0008: Code structure
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Decision record:** [0005-code-structure.adr.md](../adr/0005-code-structure.adr.md)
 - **Specification:** none. No rule changes, and the app behaves exactly as before. Specifications 0001 and 0006 stay the contract.
 

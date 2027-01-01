@@ -1,6 +1,6 @@
 # Specification 0001: Training
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Plan:** [0001-training.plan.md](../plans/0001-training.plan.md)
 
 A **workout** is one exercise done on one day, with one or more sets. A **set** is a weight in kg and a number of reps.

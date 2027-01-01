@@ -2,7 +2,7 @@ import unicodedata
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import add_exercise, assert_error, history, log, names, sets
+from helpers import add_exercise, assert_error, delete, history, log, names, sets
 
 
 @pytest.mark.parametrize(
@@ -161,13 +161,14 @@ def test_training_14_delete_removes_exercise_and_its_workouts(
     workout = log(client, exercise).json()
     log(client, other)
     other_history = history(client, other)
+    [seen] = history(client, exercise)
 
     response = client.delete(f"/api/exercises/{exercise['id']}")
 
     assert response.status_code == 204
     assert names(client) == ["Rudern"]
     assert history(client, other) == other_history
-    gone = client.delete(f"/api/workouts/{workout['id']}")
+    gone = delete(client, exercise, workout["id"], seen)
     assert_error(gone, "Training gibt es nicht", 404)
     again = client.delete(f"/api/exercises/{exercise['id']}")
     assert_error(again, "Übung gibt es nicht", 404)
