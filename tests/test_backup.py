@@ -26,6 +26,10 @@ from fitness_tracker.app import create_app
 OTHER_PHRASE = "Kniebeuge am Morgen 34"
 
 
+def a_version() -> s3.Version:
+    return s3.Version("bucket", "name", "1", 1, datetime(2027, 1, 1, tzinfo=UTC))
+
+
 def names(path: Path) -> list[str]:
     with closing(sqlite3.connect(path)) as conn:
         return [x for (x,) in conn.execute("SELECT name FROM exercise ORDER BY id")]
@@ -162,17 +166,19 @@ class Shelf(s3.Storage):
         super().__init__("http://127.0.0.1:1", "id", "key")
         self.days = {"daily": daily_days, "monthly": monthly_days}
         self.files: list[tuple[str, str, datetime | None]] = []
+        self.uploaded: list[datetime] = []
         self.moment = datetime(2027, 1, 1, tzinfo=UTC)
 
     def put(self, bucket: str, name: str, data: bytes) -> str:
         days = self.days[bucket]
         until = self.moment + timedelta(days=days) if days else None
         self.files.append((bucket, name, until))
+        self.uploaded.append(self.moment)
         return str(len(self.files) - 1)
 
     def versions(self, bucket: str, prefix: str) -> list[s3.Version]:
         return [
-            s3.Version(b, name, str(number), 1)
+            s3.Version(b, name, str(number), 1, self.uploaded[number])
             for number, (b, name, _) in enumerate(self.files)
             if b == bucket and name.startswith(prefix)
         ]
@@ -306,7 +312,7 @@ def test_host_15_the_storage_is_tried_again_a_few_times(
     service.answers = [503, 500, 429]
     storage = s3.Storage(service.url, "id", "key")
 
-    storage.get(s3.Version("bucket", "name", "1", 1))
+    storage.get(a_version())
 
     assert len(service.requests) == 4
     assert len(waits) == 3
@@ -317,7 +323,7 @@ def test_host_15_and_then_it_gives_up(service: Service, waits: list[float]) -> N
     storage = s3.Storage(service.url, "id", "key")
 
     with pytest.raises(s3.StorageError, match="503"):
-        storage.get(s3.Version("bucket", "name", "1", 1))
+        storage.get(a_version())
 
     assert len(service.requests) == 4
 
@@ -688,3 +694,326 @@ def test_host_14_only_the_region_eu_of_backblaze() -> None:
     for wrong in ("s3.us-west-004.backblazeb2.com", "http://example.com", f"{eu}/x"):
         with pytest.raises(SystemExit):
             backup._endpoint(wrong)
+
+
+def test_host_15_stored_but_not_reported_ends_with_an_error(
+    service: Service,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configured(tmp_path, monkeypatch, service.url)
+    monkeypatch.setattr(backup, "snapshot", lambda _docker: b"data")
+    monkeypatch.setattr(backup, "make_backup", lambda *_: None)
+    service.answers = [404]
+
+    with pytest.raises(SystemExit) as end:
+        backup.now(False)
+
+    assert "does not know it" in str(end.value.code)
+    assert "The backup is done" not in capsys.readouterr().out
+
+
+# HOST-14 and HOST-16: what the storage answers.
+
+
+def page(entries: str, more: str = "") -> bytes:
+    return f"<ListVersionsResult>{entries}{more}</ListVersionsResult>".encode()
+
+
+def entry(
+    name: str, size: str = "1", uploaded: str = "2027-01-01T01:15:00.000Z"
+) -> str:
+    return (
+        f"<Version><Key>{name}</Key><VersionId>{name}</VersionId>"
+        f"<Size>{size}</Size><LastModified>{uploaded}</LastModified></Version>"
+    )
+
+
+def answering(
+    monkeypatch: pytest.MonkeyPatch, *answers: bytes
+) -> tuple[s3.Storage, list[dict[str, str]]]:
+    """A storage that gives these answers, and what it was asked."""
+    storage = s3.Storage("http://127.0.0.1:1", "id", "key")
+    asked: list[dict[str, str]] = []
+    waiting = list(answers)
+
+    def call(*args: object) -> tuple[None, bytes]:
+        asked.append(args[3])  # type: ignore[arg-type]
+        return None, waiting.pop(0)
+
+    monkeypatch.setattr(storage, "_call", call)
+    return storage, asked
+
+
+def test_host_16_the_list_goes_on_over_several_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def more(marker: str) -> str:
+        return (
+            "<IsTruncated>true</IsTruncated>"
+            f"<NextKeyMarker>{marker}</NextKeyMarker>"
+            f"<NextVersionIdMarker>v{marker}</NextVersionIdMarker>"
+        )
+
+    storage, asked = answering(
+        monkeypatch,
+        page(entry("a"), more("a")),
+        page(entry("b"), more("b")),
+        page(entry("c")),
+    )
+
+    assert [x.name for x in storage.versions("bucket", "p")] == ["a", "b", "c"]
+    assert [x.get("key-marker") for x in asked] == [None, "a", "b"]
+    assert [x.get("version-id-marker") for x in asked] == [None, "va", "vb"]
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [b"<html><body>Sign in"],
+        [b"<html><body>Sign in</body></html>"],
+        [b""],
+        [b'<?xml version="1.0" encoding="nothing"?><ListVersionsResult/>'],
+        [page(entry("a", size="many"))],
+        [page(entry("a", size=""))],
+        [page(entry("a", uploaded="yesterday"))],
+        [page(entry("a", uploaded="2027-01-01T01:15:00"))],
+        [page("", "<IsTruncated>true</IsTruncated>")] * 3,
+    ],
+)
+def test_host_16_an_answer_that_cannot_be_read_is_an_error_of_the_storage(
+    monkeypatch: pytest.MonkeyPatch, answers: list[bytes]
+) -> None:
+    storage, _ = answering(monkeypatch, *answers)
+
+    with pytest.raises(s3.StorageError, match="cannot be read"):
+        storage.versions("bucket", "")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        b"no XML",
+        b"<Retention><RetainUntilDate>soon</RetainUntilDate></Retention>",
+        b"<Retention><RetainUntilDate>2999-01-01</RetainUntilDate></Retention>",
+    ],
+)
+def test_host_14_a_lock_that_cannot_be_read_is_an_error_of_the_storage(
+    monkeypatch: pytest.MonkeyPatch, answer: bytes
+) -> None:
+    storage, _ = answering(monkeypatch, answer)
+
+    with pytest.raises(s3.StorageError, match="cannot be read"):
+        storage.locked_until("bucket", "name", "1")
+
+
+class Unsure(Shelf):
+    """Answers the question about the lock of some files with another error."""
+
+    def __init__(self, *unsure: int) -> None:
+        super().__init__()
+        self.unsure = unsure
+
+    def locked_until(self, bucket: str, name: str, version_id: str) -> datetime | None:
+        if int(version_id) in self.unsure:
+            raise s3.StorageError("The storage refused: 400 SomethingElse")
+        return super().locked_until(bucket, name, version_id)
+
+
+@pytest.mark.usefixtures("unencrypted")
+def test_host_14_a_file_with_an_unknown_lock_does_not_stop_the_month() -> None:
+    shelf = Unsure()
+    shelf.night(2027, 1, 1, 1, 15)
+    shelf.unsure = (1,)  # the monthly file of that night
+
+    shelf.night(2027, 1, 2, 1, 15)
+
+    # It was not taken for a locked one: the month got another file.
+    assert shelf.stored("monthly") == ["2027-01-01", "2027-01-02"]
+
+
+@pytest.mark.usefixtures("unencrypted")
+def test_host_14_a_new_file_with_an_unknown_lock_is_a_failure() -> None:
+    shelf = Unsure(0)
+
+    with pytest.raises(s3.StorageError):
+        shelf.night(2027, 1, 1, 1, 15)
+
+
+def test_host_16_the_list_goes_by_the_time_of_the_upload(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def version(name: str, *uploaded: int) -> s3.Version:
+        when = datetime(*uploaded, tzinfo=UTC)  # type: ignore[misc, arg-type]
+        return s3.Version("daily", name, name, 1, when)
+
+    real = version("fitness-tracker-2026-12-21T011500Z.db.age", 2026, 12, 21, 1, 16)
+    # Uploaded later, with a name that looks older, or newer, or like nothing.
+    older = version("fitness-tracker-2026-12-19T011500Z.db.age", 2026, 12, 30, 22, 0)
+    newer = version("fitness-tracker-2099-01-01T011500Z.db.age", 2026, 12, 20, 1, 15)
+    odd = version("fitness-tracker-\nX", 2026, 12, 19, 1, 15)
+    files = {"daily": [newer, real, odd, older], "monthly": []}
+    storage = s3.Storage("http://127.0.0.1:1", "id", "key")
+    monkeypatch.setattr(storage, "versions", lambda bucket, _: files[bucket])
+
+    found = backup.stored(backup.Config("", "daily", "monthly", "id", "k"), storage)
+    backup.show(found)
+
+    assert [x for _, x in found] == [older, real, newer, odd]
+    lines = capsys.readouterr().out.splitlines()
+    numbered = [line for line in lines if ")  " in line]
+    assert [line.split()[1] for line in numbered] == [
+        "2026-12-30",
+        "2026-12-21",
+        "2026-12-20",
+        "2026-12-19",
+    ]
+    warned = [lines[i - 1] for i, line in enumerate(lines) if "WARNING" in line]
+    assert warned == [numbered[0], numbered[2], numbered[3]]
+    assert "X" not in lines  # the name cannot start a line of its own
+
+
+@pytest.mark.parametrize("answer", ["no", "", "y"])
+def test_host_16_only_yes_replaces_the_data(
+    tmp_path: Path, old_backup: bytes, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    configured(tmp_path, monkeypatch, "http://127.0.0.1:1")
+    shelf = Shelf()
+    shelf.put("daily", "fitness-tracker-2027-01-01T000000Z.db.age", b"")
+    monkeypatch.setattr(shelf, "get", lambda _version: b"encrypted")
+    typed = ["1", answer]
+    put: list[bytes] = []
+    monkeypatch.setattr(backup.Config, "storage", lambda _config: shelf)
+    monkeypatch.setattr(backup, "_age_program", lambda: "age")
+    monkeypatch.setattr(backup, "decrypt", lambda *_: old_backup)
+    monkeypatch.setattr(backup, "_input", lambda _prompt: typed.pop(0))
+    monkeypatch.setattr(backup, "_hidden", lambda _prompt: "AGE-SECRET-KEY-1X")
+    monkeypatch.setattr(backup, "put_into_app", lambda data, _: put.append(data))
+
+    with pytest.raises(SystemExit, match="Nothing changed"):
+        backup.restore(False)
+
+    assert not put and not typed
+
+
+# HOST-12 and HOST-16: only a database of this app.
+
+
+def test_host_12_the_check_finds_what_is_only_reported_as_a_row(
+    tmp_path: Path,
+) -> None:
+    """integrity_check runs through and answers with what is wrong."""
+    path = database(tmp_path / "app.db")
+    with db.connect(path) as conn:
+        conn.execute("INSERT INTO exercise (name, name_key) VALUES ('x', 'zzzzmarker')")
+    data = database_file.snapshot(path)
+    # In the table or in its index, so that the two no longer agree.
+    damaged = data.replace(b"zzzzmarker", b"zzzzmarkes", 1)
+
+    refused = pytest.raises(database_file.Refused, match="integrity check")
+    with refused, database_file.checked(damaged):
+        pass
+
+
+def changed(data: bytes, *statements: str) -> bytes:
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as conn:
+        conn.deserialize(data)
+        for statement in statements:
+            conn.execute(statement)
+        return conn.serialize()
+
+
+BACK_AGAIN = (
+    "CREATE TRIGGER back AFTER DELETE ON session BEGIN "
+    "INSERT INTO session VALUES (old.token_hash, old.last_seen, old.secure); END"
+)
+
+
+@pytest.mark.parametrize(
+    "statements",
+    [
+        (BACK_AGAIN,),
+        ("CREATE VIEW more AS SELECT * FROM login",),
+        ("CREATE TABLE more (x)",),
+        ("CREATE INDEX more ON session (last_seen)",),
+        ("DROP INDEX workout_history",),
+        ("ALTER TABLE session ADD COLUMN more",),
+        ("DROP TABLE session", "CREATE VIEW session AS SELECT 1 AS token_hash"),
+        # Under a name that only SQLite itself may give.
+        (
+            "CREATE TABLE more (x)",
+            "PRAGMA writable_schema = ON",
+            "UPDATE sqlite_master SET name = 'sqlite_more', tbl_name = 'sqlite_more',"
+            " sql = 'CREATE TABLE sqlite_more (x)' WHERE name = 'more'",
+        ),
+    ],
+)
+def test_host_16_data_with_another_schema_changes_nothing(
+    tmp_path: Path, old_backup: bytes, statements: tuple[str, ...]
+) -> None:
+    target = database(tmp_path / "app.db", "only here")
+    before = target.read_bytes(), sorted(tmp_path.iterdir())
+
+    with pytest.raises(database_file.Refused, match="not one of this app"):
+        database_file.replace(target, changed(old_backup, *statements))
+
+    assert (target.read_bytes(), sorted(tmp_path.iterdir())) == before
+
+
+@pytest.mark.parametrize("first", range(1, len(db.MIGRATIONS) + 1))
+def test_host_12_a_database_of_every_age_passes(
+    tmp_path: Path, first: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Created by an older version, then migrated by each later one."""
+    path = tmp_path / "app.db"
+    everything = db.MIGRATIONS
+    for number in range(first, len(everything) + 1):
+        with monkeypatch.context() as patch:
+            patch.setattr(db, "MIGRATIONS", everything[:number])
+            db.migrate(path)
+            with database_file.checked(database_file.snapshot(path)):
+                pass
+    with database_file.checked(path.read_bytes()):
+        pass
+
+
+def test_host_12_the_statistics_of_sqlite_pass_and_schema_is_not_trusted(
+    tmp_path: Path,
+) -> None:
+    data = changed(sound(tmp_path), "ANALYZE")
+
+    with database_file.checked(data) as conn:
+        assert conn.execute("PRAGMA trusted_schema").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM sqlite_stat1").fetchone()[0]
+
+
+@pytest.mark.parametrize("empty_file", [False, True])
+def test_host_16_old_side_files_cannot_destroy_the_restored_data(
+    tmp_path: Path, old_backup: bytes, empty_file: bool
+) -> None:
+    other = database(tmp_path / "other" / "app.db")
+    with closing(sqlite3.connect(other, isolation_level=None)) as conn:
+        conn.execute("PRAGMA cache_size = 1")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.executemany(
+            "INSERT INTO exercise (name, name_key) VALUES (?, ?)",
+            [(f"{i:0300}", f"{i:0300}") for i in range(500)],
+        )
+        # As left behind when the program was stopped while it saved.
+        journal = other.with_name("app.db-journal").read_bytes()
+        conn.execute("ROLLBACK")
+    target = tmp_path / "app.db"
+    rests = {"-journal": journal, "-wal": b"old log", "-shm": b"old index"}
+    for suffix, data in rests.items():
+        target.with_name(target.name + suffix).write_bytes(data)
+    if empty_file:
+        target.write_bytes(b"")
+
+    kept = database_file.replace(target, old_backup)
+
+    assert not [x for x in rests if target.with_name(target.name + x).exists()]
+    assert names(target) == ["from the backup"]
+    assert kept is not None
+    assert {x.read_bytes() for x in kept_files(target)} == set(rests.values())

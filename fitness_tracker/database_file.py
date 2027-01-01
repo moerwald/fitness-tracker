@@ -15,6 +15,7 @@ import hashlib
 import os
 import sqlite3
 import sys
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, suppress
 from datetime import UTC, datetime
@@ -30,6 +31,18 @@ BUSY_SECONDS = 30
 # SQLite's codes for "damaged" and "not a database". Others, such as "busy",
 # say nothing about the file.
 DAMAGED = (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+# What SQLite itself adds if somebody runs ANALYZE. Nothing else may differ from
+# the schema of the app.
+STATISTICS = {
+    ("table", name, name, f"CREATE TABLE {name}({columns})")
+    for name, columns in (
+        ("sqlite_stat1", "tbl,idx,stat"),
+        ("sqlite_stat4", "tbl,idx,neq,nlt,ndlt,sample"),
+    )
+}
+# The files SQLite puts next to a database. Left from another one, SQLite would
+# apply them to a new database and destroy it.
+SIDE_FILES = ("-journal", "-wal", "-shm")
 
 
 class Refused(Exception):
@@ -64,20 +77,40 @@ def snapshot(path: Path) -> bytes:
         raise Refused(f"The database cannot be read: {error}.") from None
 
 
+def _schema(conn: sqlite3.Connection) -> Counter[tuple[object, ...]]:
+    """All tables, indexes, triggers and views, with the text that made them."""
+    return Counter(
+        conn.execute("SELECT type, name, tbl_name, sql FROM sqlite_master").fetchall()
+    )
+
+
+def _of_the_app(conn: sqlite3.Connection, version: int) -> bool:
+    """Whether the schema is the one the migrations make. A forged database could
+    otherwise bring a trigger that undoes what a restore does."""
+    with closing(_memory()) as fresh:
+        for statements in db.MIGRATIONS[:version]:
+            for statement in statements:
+                fresh.execute(statement)
+        expected = _schema(fresh)
+    found = _schema(conn)
+    return not expected - found and set(found - expected) <= STATISTICS
+
+
 @contextmanager
 def checked(data: bytes) -> Iterator[sqlite3.Connection]:
     """A database in memory from these bytes, if it is a complete and sound one
     of this app, of this or an older version."""
+    unreadable = "The data is damaged or not a database."
+    # MemoryError: what SQLite answers to no data at all.
+    errors = (sqlite3.Error, ValueError, OverflowError, MemoryError)
     with closing(_memory()) as conn:
         try:
             conn.deserialize(data)
-            sound = conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            # Nothing in the schema of the data may call functions.
+            conn.execute("PRAGMA trusted_schema = OFF")
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-        # MemoryError: what SQLite answers to no data at all.
-        except (sqlite3.Error, ValueError, OverflowError, MemoryError):
-            raise Refused("The data is damaged or not a database.") from None
-        if not sound:
-            raise Refused("The database is damaged (integrity check).")
+        except errors:
+            raise Refused(unreadable) from None
         if version < 1:
             raise Refused("This is not a database of this app (no schema version).")
         if version > len(db.MIGRATIONS):
@@ -85,6 +118,21 @@ def checked(data: bytes) -> Iterator[sqlite3.Connection]:
                 f"This backup is from a newer version of the app (schema {version},"
                 f" this app knows {len(db.MIGRATIONS)}). Update the app first."
             )
+        try:
+            # Before the integrity check, which evaluates parts of the schema.
+            ours = _of_the_app(conn, version)
+            sound = ours and (
+                conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            )
+        except errors:
+            raise Refused(unreadable) from None
+        if not ours:
+            raise Refused(
+                "The database is not one of this app: a table, index, trigger or"
+                " view was added, removed or changed."
+            )
+        if not sound:
+            raise Refused("The database is damaged (integrity check).")
         yield conn
 
 
@@ -109,6 +157,19 @@ def _kept_name(path: Path) -> Path:
     return path.with_name(f"{path.name}{KEPT}{stamp}")
 
 
+def _set_aside(path: Path, kept: Path) -> list[Path]:
+    """Keeps and removes the side files of the database at `path`."""
+    moved = []
+    for suffix in SIDE_FILES:
+        file = path.with_name(path.name + suffix)
+        with suppress(FileNotFoundError):
+            target = kept.with_name(kept.name + suffix)
+            _write(target, file.read_bytes())
+            file.unlink()
+            moved.append(target)
+    return moved
+
+
 def replace(path: Path, data: bytes) -> Path | None:
     """Puts the database in `data` in place of the one at `path`, and returns
     where the old one is kept. All devices have to log in again (HOST-16). On
@@ -123,8 +184,9 @@ def replace(path: Path, data: bytes) -> Path | None:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         remove_unfinished(path)
         if not path.is_file() or path.stat().st_size == 0:
+            rest = _set_aside(path, _kept_name(path))
             _write(path, new.serialize())
-            return None
+            return rest[0] if rest else None
         db.make_private(path)
         kept = _kept_name(path)
         try:
@@ -147,11 +209,7 @@ def replace(path: Path, data: bytes) -> Path | None:
 def _replace_damaged(path: Path, kept: Path, data: bytes) -> None:
     """SQLite cannot read the old file, so it is kept byte for byte."""
     _write(kept, path.read_bytes())
-    journal = path.with_name(path.name + "-journal")
-    with suppress(FileNotFoundError):
-        # It belongs to the old file and would damage the new one.
-        _write(kept.with_name(kept.name + "-journal"), journal.read_bytes())
-        journal.unlink()
+    _set_aside(path, kept)
     _write(path, data)
 
 

@@ -44,6 +44,8 @@ PREFIX = "fitness-tracker-"
 SUFFIX = ".db.age"
 STAMP = "%Y-%m-%dT%H%M%SZ"  # in UTC
 MONTH = len(PREFIX) + len("2027-01")
+# How far the time in a name may be from the time of the upload.
+APART = timedelta(hours=1)
 
 # How long a new file must at least be locked, a bit less than what README says
 # to set (30 and 366 days).
@@ -261,8 +263,13 @@ def make_backup(
     bucket = config.monthly_bucket
     for old in storage.versions(bucket, name[:MONTH]):
         left = moment + MONTHLY_LOCK_LEFT
-        if _locked_until(storage, bucket, old.name, old.version_id, left):
-            return
+        try:
+            if _locked_until(storage, bucket, old.name, old.version_id, left):
+                return
+        except StorageError as error:
+            # Not known to be locked, so it does not count. One such file must
+            # not stop the backups of the month.
+            print(f"{bucket}/{_printable(old.name)} does not count: {error}")
     _store(storage, bucket, name, encrypted, moment + MONTHLY_LOCK)
 
 
@@ -347,8 +354,13 @@ def ask_storage() -> Config:
     )
 
 
+def _newest_first(item: tuple[str, Version]) -> tuple[datetime, str]:
+    return item[1].uploaded, item[1].name
+
+
 def stored(config: Config, storage: Storage) -> list[tuple[str, Version]]:
-    """Newest first. Also versions that somebody has hidden or overwritten."""
+    """Newest upload first. Also versions that somebody has hidden or
+    overwritten."""
     found = [
         (kind, version)
         for kind, bucket in (
@@ -357,17 +369,36 @@ def stored(config: Config, storage: Storage) -> list[tuple[str, Version]]:
         )
         for version in storage.versions(bucket, PREFIX)
     ]
-    return sorted(found, key=lambda item: item[1].name, reverse=True)
+    return sorted(found, key=_newest_first, reverse=True)
+
+
+def _printable(name: str) -> str:
+    """Whoever uploads chooses the name: it must not write on the screen."""
+    return name if name.isprintable() else ascii(name)
+
+
+def _uploaded(version: Version) -> str:
+    return f"{version.uploaded.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+
+
+def _name_fits(version: Version) -> bool:
+    stamp = version.name.removeprefix(PREFIX).removesuffix(SUFFIX)
+    try:
+        named = datetime.strptime(stamp, STAMP).replace(tzinfo=UTC)
+    except ValueError:
+        return False
+    return abs(version.uploaded - named) <= APART
 
 
 def show(found: list[tuple[str, Version]]) -> None:
+    print("Uploaded at (noted by the storage), newest first:")
     for number, (kind, version) in enumerate(found, 1):
-        stamp = version.name.removeprefix(PREFIX).removesuffix(SUFFIX)
-        try:
-            when = datetime.strptime(stamp, STAMP).strftime("%Y-%m-%d %H:%M UTC")
-        except ValueError:
-            when = version.name
-        print(f"{number:4})  {when}  {kind:7}  {version.size:>9} bytes")
+        size = f"{version.size:>9} bytes"
+        print(f"{number:4})  {_uploaded(version)}  {kind:7}  {size}")
+        if not _name_fits(version):
+            name = _printable(version.name)
+            print(f"       WARNING: the name says another time: {name}")
+            print("       Only the time of the upload counts.")
 
 
 def list_backups() -> None:
@@ -397,7 +428,8 @@ def restore(docker: bool) -> None:
     data = decrypt(encrypted, identity)
     with database_file.checked(data):
         pass
-    question = f"Replace the data of the app with {version.name}? [yes/no] "
+    chosen = f"the backup uploaded {_uploaded(version)}"
+    question = f"Replace the data of the app with {chosen}? [yes/no] "
     if _input(question) != "yes":
         sys.exit("Nothing changed.")
     put_into_app(data, docker)

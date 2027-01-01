@@ -505,6 +505,11 @@ def check_locked_files(backup: Backup, app: App, folder: Path) -> None:
         for version in server().versions(name, "")
     }
     first = min(server().versions(DAILY, ""), key=lambda v: v.name)
+    uploaded = {
+        version.version_id: version.uploaded
+        for name in (DAILY, MONTHLY)
+        for version in server().versions(name, "")
+    }
     for name in (DAILY, MONTHLY):
         for version in server().versions(name, ""):
             path = f"/{name}/{version.name}"
@@ -533,12 +538,14 @@ def check_locked_files(backup: Backup, app: App, folder: Path) -> None:
     for version_id, data in old.items():
         check(version_id in listed, "a hidden version is not listed")
         check(server().get(listed[version_id]) == data, "a version has changed")
+        when = listed[version_id].uploaded
+        check(when == uploaded[version_id], "another time of upload")
 
     # The command finds them too: put the first real one back, here into a
     # database file as with uv.
     found = sorted(
         (v for name in (DAILY, MONTHLY) for v in server().versions(name, "")),
-        key=lambda v: v.name,
+        key=lambda v: (v.uploaded, v.name),
         reverse=True,
     )
     number = next(n for n, v in enumerate(found, 1) if v.version_id == first.version_id)

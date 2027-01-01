@@ -960,7 +960,8 @@ class StorageAnswer(http.server.BaseHTTPRequestHandler):
         else:
             entries = "".join(
                 f"<Version><Key>{escape(name)}</Key><VersionId>{number}</VersionId>"
-                f"<Size>{len(data)}</Size></Version>"
+                f"<Size>{len(data)}</Size>"
+                "<LastModified>2027-01-01T00:00:00.000Z</LastModified></Version>"
                 for number, (bucket, name, data) in enumerate(self.server.files, 1)
                 if f"/{bucket}" == path
             )
@@ -1119,6 +1120,15 @@ class Backup(Server):
         installed = " ".join(self.calls("apt-get install")).split()
         self.assertIn("age", installed)
         self.assertIn(f"ExecStart={REPO}/server/nightly.sh", SERVICE.read_text())
+        for limit in (
+            "UMask=0077",
+            "LimitCORE=0",
+            "PrivateTmp=yes",
+            "NoNewPrivileges=yes",
+            "MemoryMax=512M",
+            "MemorySwapMax=0",
+        ):
+            self.assertIn(limit, SERVICE.read_text().splitlines())
         # systemd itself reads the files.
         verify = run("systemd-analyze", "verify", str(SERVICE), str(TIMER))
         self.assertEqual(0, verify.returncode, verify.stdout)
@@ -1199,6 +1209,9 @@ class Backup(Server):
         self.assertEqual(1, code, output)
         self.assertIn("The backup FAILED", output)
         self.assertEqual([f"{self.ping}/fail"], self.service.pings)
+        # How to go on, at the end of the output.
+        end = output.partition("THE BACKUP DOES NOT WORK YET")[2]
+        self.assertIn("fitness-tracker-backup configure", end)
         self.assertTrue(TIMER.exists())
         self.assertTrue(self.calls("docker compose up --build --detach"))
 

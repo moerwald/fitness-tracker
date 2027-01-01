@@ -72,6 +72,8 @@ class Version:
     name: str
     version_id: str
     size: int
+    # When the storage took the upload. The name is chosen by whoever uploads.
+    uploaded: datetime
 
 
 def _encode(text: str) -> str:
@@ -196,24 +198,31 @@ class Storage:
         query = {"versions": "", "prefix": prefix}
         while True:
             _, text = self._call("list the files", "GET", f"/{bucket}", query)
-            root = ElementTree.fromstring(text)
+            root = _xml(text)
+            # Another page, such as of a hotel network, is not an empty bucket.
+            if root.tag.rpartition("}")[2] != "ListVersionsResult":
+                raise StorageError(UNREADABLE)
             for entry in root.findall("{*}Version"):
                 found.append(
                     Version(
                         bucket,
                         entry.findtext("{*}Key", ""),
                         entry.findtext("{*}VersionId", ""),
-                        int(entry.findtext("{*}Size", "0")),
+                        _size(entry.findtext("{*}Size", "")),
+                        _time(entry.findtext("{*}LastModified", "")),
                     )
                 )
             if root.findtext("{*}IsTruncated") != "true":
                 return found
-            query = {
+            following = {
                 "versions": "",
                 "prefix": prefix,
                 "key-marker": root.findtext("{*}NextKeyMarker", ""),
                 "version-id-marker": root.findtext("{*}NextVersionIdMarker", ""),
             }
+            if following == query:
+                raise StorageError(UNREADABLE)
+            query = following
 
     def get(self, version: Version) -> bytes:
         path = f"/{version.bucket}/{version.name}"
@@ -233,8 +242,35 @@ class Storage:
             ):
                 return None
             raise
-        until = ElementTree.fromstring(text).findtext("{*}RetainUntilDate")
-        return datetime.fromisoformat(until) if until else None
+        until = _xml(text).findtext("{*}RetainUntilDate")
+        return _time(until) if until else None
+
+
+UNREADABLE = "The answer of the storage cannot be read."
+
+
+def _xml(text: bytes) -> ElementTree.Element:
+    try:
+        return ElementTree.fromstring(text)
+    except (ElementTree.ParseError, ValueError, LookupError):
+        raise StorageError(UNREADABLE) from None
+
+
+def _size(text: str) -> int:
+    if not text.isdecimal():
+        raise StorageError(UNREADABLE)
+    return int(text)
+
+
+def _time(text: str) -> datetime:
+    """A time with its time zone, as S3 writes it."""
+    try:
+        time_of_it = datetime.fromisoformat(text)
+    except ValueError:
+        raise StorageError(UNREADABLE) from None
+    if time_of_it.tzinfo is None:
+        raise StorageError(UNREADABLE)
+    return time_of_it
 
 
 def _code(error: urllib.error.HTTPError) -> str:
