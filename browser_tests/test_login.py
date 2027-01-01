@@ -6,8 +6,18 @@ or only forget their own cookie.
 """
 
 import uuid
+from contextlib import suppress
+from time import monotonic
 
-from playwright.sync_api import Cookie, Locator, Page, Route, expect
+from playwright.sync_api import (
+    Cookie,
+    Error,
+    Locator,
+    Page,
+    Request,
+    Route,
+    expect,
+)
 
 from browser_tests.test_body_weight import (
     answer,
@@ -205,6 +215,21 @@ def first_held(page: Page, held: list[Route]) -> Route:
     return held[0]
 
 
+def watch(tab: Page) -> None:
+    """From now on `window.shown` says whether the app has ever been shown, and
+    `window.told` waits for the news of another tab."""
+    tab.evaluate(
+        """() => {
+          const app = document.querySelector('[role=tab]');
+          new MutationObserver(() => { window.shown ||= !app.closest('.hidden'); })
+            .observe(document.body, { attributes: true, subtree: true });
+          window.told = new Promise((told) => {
+            new BroadcastChannel('login').onmessage = () => told(true);
+          });
+        }"""
+    )
+
+
 def own_login(page: Page) -> str:
     """For a test that logs out: the session that the other tests share stays.
     Returns the name of a new exercise."""
@@ -217,7 +242,7 @@ def own_login(page: Page) -> str:
 def test_login_5_a_late_answer_does_not_show_a_tab_that_is_leaving(
     page: Page,
 ) -> None:
-    name = own_login(page)
+    own_login(page)
     other = page.context.new_page()
     loading = hold(other, "**/api/exercises")
     other.goto(page.url)
@@ -225,12 +250,25 @@ def test_login_5_a_late_answer_does_not_show_a_tab_that_is_leaving(
     answered = late.fetch()  # now, while it is still logged in
     # "No content": the tab keeps its old page, as while the new one is on its way.
     other.route(page.url, lambda route: route.fulfill(status=204))
+    ended: list[Request] = []
+    other.on("requestfinished", ended.append)
+    other.on("requestfailed", ended.append)
+    watch(other)
 
     with other.expect_response(page.url):
         button(page, "Abmelden").click()
-    late.fulfill(response=answered)
+    other.evaluate("window.told")
+    # A browser may have cancelled the request because the tab is leaving.
+    with suppress(Error):
+        late.fulfill(response=answered)
+    deadline = monotonic() + 10
+    while late.request not in ended:
+        assert monotonic() < deadline, "the held request has not ended"
+        other.evaluate("1")
+    # Asked after the held one has ended, so answered after the page has read it.
+    other.evaluate("fetch('/api/exercises').then((answer) => answer.text())")
 
-    expect(other.locator("#panel-training option", has_text=name)).to_have_count(1)
+    assert not other.evaluate("window.shown")
     expect(other.get_by_role("tab")).to_have_count(0)
 
 
@@ -253,17 +291,7 @@ def test_login_5_an_old_yes_does_not_open_a_tab_after_logging_out(page: Page) ->
     expect(password(other)).to_be_visible()
     log_in(page)
     expect(page.get_by_role("tab", name="Training")).to_be_visible()
-    # Notes whether the app is ever shown, and when the other tab's news arrive.
-    other.evaluate(
-        """() => {
-          const app = document.querySelector('[role=tab]');
-          new MutationObserver(() => { window.shown ||= !app.closest('.hidden'); })
-            .observe(document.body, { attributes: true, subtree: true });
-          window.told = new Promise((told) => {
-            new BroadcastChannel('login').onmessage = () => told(true);
-          });
-        }"""
-    )
+    watch(other)
     checking = hold(other, "**/api/exercises")
     other.evaluate(RETURN)
     check = first_held(other, checking)
