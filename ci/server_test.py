@@ -343,6 +343,17 @@ class Firewall(Server):
                 self.assertIn("NOT closed", result.stdout)
                 self.assert_firewall_untouched()
 
+    def test_host_5_only_yes_closes_also_after_a_login(self) -> None:
+        for answer in ("no", "", "Ja", "n"):
+            with self.subTest(answer=answer):
+                setup = self.start_setup()
+                setup.wait_for(QUESTION)
+                ssh_login(TAILSCALE_IPS[0])
+                setup.type(answer)
+
+                self.assertEqual(1, setup.end(), setup.text())
+                self.assert_firewall_untouched()
+
     def test_host_5_yes_alone_is_not_enough(self) -> None:
         result = self.setup_script("yes", "yes")
 

@@ -125,8 +125,8 @@ ssh_only_with_key() {
   require_ssh_key
   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' >"$SSH_CONFIG"
   mkdir -p /run/sshd # sshd -t wants it, also while sshd does not run
-  if ! /usr/sbin/sshd -t ||
-    [[ $(ssh_setting passwordauthentication) != no ||
+  # Empty answers, if sshd cannot read its configuration at all.
+  if [[ $(ssh_setting passwordauthentication) != no ||
       $(ssh_setting kbdinteractiveauthentication) != no ||
       $(ssh_setting pubkeyauthentication) != yes ]]; then
     rm -f "$SSH_CONFIG"

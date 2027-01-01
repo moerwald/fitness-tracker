@@ -206,8 +206,8 @@ def check_server_address(workouts: str) -> str:
         "X-Forwarded-Proto": "https",
         "X-Forwarded-For": "100.64.0.2",
     }
-    if status(workouts, at_address)[0] != 401:
-        fail("The address needs no login.")
+    if (code := status(workouts, at_address)[0]) != 401:
+        fail(f"The address does not ask for a login, but answers {code}.")
     body = {"password": TEST_PASSPHRASE}
     code, cookie, _ = status("/api/login", at_address, body)
     attributes = cookie.lower().split("; ")
