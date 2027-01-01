@@ -156,13 +156,14 @@ In Docker the file is on the volume `fitness-tracker_data`, separate from the `d
 
 ## Backup
 
-Every night at 01:15 UTC the server takes a copy of the database while the app runs, checks it, encrypts it with [age](https://age-encryption.org) and sends it to [Backblaze B2](https://www.backblaze.com/cloud-storage). Then it reports OK to [Healthchecks.io](https://healthchecks.io), which sends an e-mail when no OK comes. A server that was off makes the backup when it is on again.
+Every night at 01:15 UTC the server takes a copy of the database from the running app, checks it, encrypts it with [age](https://age-encryption.org) and sends it to [Backblaze B2](https://www.backblaze.com/cloud-storage). Then it reports OK to [Healthchecks.io](https://healthchecks.io), which sends an e-mail when no OK comes. A server that was off makes the backup when it is on again. If the app is down at night, there is no backup, and the e-mail comes.
 
 The storage keeps every daily backup for 30 days and the first backup of each month for 12 months. The server has only the public key, so it cannot read them. Its storage key cannot delete them, and Object Lock keeps them also against hiding and overwriting. How and why: [ADR 0009](docs/adr/0009-backup.adr.md).
 
 ### 1. Accounts
 
 - **Backblaze:** choose the region **EU Central** when you sign up. It cannot be changed later. Switch on a second factor (an authenticator app).
+- **Backblaze, page Caps & Alerts:** set caps as a limit for the costs. A cap that is reached also stops the backups, and then the e-mail comes.
 - **Healthchecks.io:** switch on a second factor.
 
 ### 2. Two buckets
@@ -179,22 +180,24 @@ Governance mode means that the server cannot remove the lock, but you can, with 
 
 ### 3. The storage key of the server
 
-The website cannot create a key this small (its "Read and Write" keys can delete). Use the command line tool of Backblaze on your own computer:
+The website cannot create a key this small (its "Read and Write" keys can delete). Use the command line tool of Backblaze on your own computer, **never on the server**:
 
 ```sh
-uvx b2 account authorize   # asks for the master keyID and key (page "Application Keys")
-uvx b2 key create --bucket <daily> --bucket <monthly> fitness-tracker-server listFiles,readFiles,writeFiles,readFileRetentions
-uvx b2 account clear
+uvx b2@5.0.4 account authorize   # asks for the master keyID and key (page "Application Keys")
+uvx b2@5.0.4 key create --bucket <daily> --bucket <monthly> fitness-tracker-server listFiles,readFiles,writeFiles,readFileRetentions
+uvx b2@5.0.4 account clear
 ```
 
-It prints the keyID and the key, which is shown only once. Keep both in your password manager. Never give this key more rights. If the test backup says `AccessDenied` for the storage, create the key without the two `--bucket` (it then covers all buckets of the account).
+`account authorize` prints the master key and a token: close the terminal afterwards, and do not store the master key (the website makes a new one when you need it again).
+
+It prints the keyID and the key, which is shown only once. Keep both in your password manager. Never give this key more rights. If the storage refuses this key in the test backup (`AccessDenied` or another refusal), create it without the two `--bucket` (it then covers all buckets of the account).
 
 ### 4. The key pair of the backups
 
 On your own computer, never on the server. Install age (Windows: `winget install --id FiloSottile.age`, macOS: `brew install age`, Ubuntu: `apt install age`), then:
 
 ```sh
-age-keygen -pq=false   # age older than 1.4 does not know -pq: run age-keygen alone
+age-keygen -pq=false   # age older than 1.3 does not know -pq: run age-keygen alone
 ```
 
 `-pq=false`, because the age of Ubuntu on the server cannot use the newer kind of key. It prints a public key (`age1…`) and the secret key (`AGE-SECRET-KEY-1…`). Store **both** in your password manager, then close the terminal. Do not save them to a file.
@@ -203,7 +206,7 @@ age-keygen -pq=false   # age older than 1.4 does not know -pq: run age-keygen al
 
 ### 5. The ping
 
-On Healthchecks.io, create a check with the schedule **Cron** `15 1 * * *`, time zone **UTC**, grace time 3 hours. E-mail to you is on by default. Copy its ping URL.
+On Healthchecks.io, create a check with the schedule **Cron** `15 1 * * *`, time zone **UTC**, grace time 3 hours. E-mail to you is on by default, but comes only when the state changes: also choose **Remind me daily** under Account Settings → Email Reports. Copy the ping URL of the check.
 
 ### 6. Set it up
 
@@ -223,7 +226,11 @@ On the server:
 fitness-tracker-restore
 ```
 
+The list shows when each file was **uploaded**, as the storage noted it. Only that time counts, not the name, which whoever uploads can choose.
+
 Choose a backup from the list, paste the secret key (it is not shown and not stored) and type `yes`. A wrong key or a damaged file changes nothing. The data that was there is kept in a file next to the database. All devices have to log in again, with the password that was valid when the backup was made.
+
+**Never type the secret key on a server that you do not trust:** use a new server or your own computer. If you did, make a new key pair (step 4).
 
 **On a new server:** set it up [as above](#6-set-it-up), with a new storage key (step 3) and your public key, then run `fitness-tracker-restore`. The list also has the backups of the old server. The first backup that setup makes is of the empty app, so choose an older one.
 
@@ -247,7 +254,15 @@ docker compose exec app rm /data/<file>
 
 Without Docker they are in `data/`: `uv run python -m fitness_tracker.database_file put-back data/<file>`.
 
-**After a break-in** into the server, set up a new one and take a backup from **before** the break-in: whoever had the server could add forged backups, but not change old ones. Delete the old storage key at Backblaze and set a new password.
+Delete the kept files after about a week: they also hold the hashes of the password and of the sessions.
+
+**After a break-in** into the server, whoever had it could read its storage key and ping address and add forged backups, but not change old ones. So:
+
+1. Set up a new server and answer `no` to the backup.
+2. Delete the old storage key at Backblaze. For reading the old buckets, create one with only `listFiles,readFiles` (step 3).
+3. Run `fitness-tracker-restore` with the old buckets. Take a backup **uploaded before** the break-in. Then set a new password.
+4. Create two new buckets (keep the old ones for reading), a new storage key, and a new check with a new ping URL.
+5. Run `server/setup.sh` again. Take the public key from your password manager, not from the old server.
 
 ### Check the backup
 
@@ -256,10 +271,10 @@ Do this once, after the setup:
 - [ ] `fitness-tracker-backup` ends with "The backup is done.", and the check on Healthchecks.io is green.
 - [ ] Backblaze, both buckets: the file is there and has a lock date. The lifecycle rules are as in the table.
 - [ ] A failure sends an e-mail: `cd /opt/fitness-tracker && docker compose stop app && fitness-tracker-backup; docker compose start app`.
-- [ ] The server's key cannot delete: on your computer, `uvx b2 account authorize` with the **server's** key, then `uvx b2 rm --versions b2://<daily>/<name of a backup>` is refused. Afterwards `uvx b2 account clear`.
-- [ ] Put a real backup back: right after `fitness-tracker-backup`, run `fitness-tracker-restore` with the newest one. Log in, and the data is there.
+- [ ] The server's key can do no more than step 3 gave it: on your computer, `uvx b2@5.0.4 account authorize` with the **master** key, then `uvx b2@5.0.4 key list --long`. The line of `fitness-tracker-server` ends with exactly `listFiles`, `readFiles`, `writeFiles`, `readFileRetentions`. Afterwards `uvx b2@5.0.4 account clear` and close the terminal.
+- [ ] Put a real backup back: right after `fitness-tracker-backup`, run `fitness-tracker-restore` with the newest one. Log in, and the data is there. Do this again about twice a year.
 - [ ] Next day: `fitness-tracker-backup list` shows a backup of the night.
-- [ ] After five weeks: the daily bucket holds no file older than about 32 days.
+- [ ] After five weeks: the daily bucket holds no file older than about 32 days (a day or so more is normal).
 
 A copy by hand, without all of this: stop the app and copy the database file.
 

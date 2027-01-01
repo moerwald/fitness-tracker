@@ -28,7 +28,8 @@ A key without `deleteFiles` is not enough for this. With `writeFiles` a file can
 ## Consequences
 
 - Without the secret key, which only the user has, nobody can read the backups.
-- Whoever has broken into the server can still add backups, also forged ones, and stop new ones. After a break-in, take one from before it.
+- Whoever has broken into the server can still add backups, also forged ones, and stop new ones. After a break-in, take one from before it: the list goes by the time of the upload, not by the name.
+- Anyone with the public key can make a file that decrypts. A restore therefore takes only a database whose tables, indexes, triggers and views are those of the app.
 - The owner of the Backblaze account can delete everything. That account needs a second factor.
 - The key of the server is created with the command line tool of Backblaze, because the website cannot limit the rights.
 - The lifecycle rules cannot be tested in the pipeline, and no test reaches Backblaze itself.
