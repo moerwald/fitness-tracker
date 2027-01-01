@@ -117,12 +117,12 @@ def save_config(config: Config) -> None:
 
 
 def _in_app(
-    *args: str, stdin: bytes = b"", capture: bool = True
+    how: list[str], action: str, stdin: bytes = b"", capture: bool = True
 ) -> subprocess.CompletedProcess[bytes]:
-    """A command in a container of the app, with its data. Also while the app
-    runs, and when it does not."""
-    command = ["docker", "compose", "run", "--rm", "--no-deps", "-T", "app"]
-    command += ["python", "-m", "fitness_tracker.database_file", *args]
+    """A command in a container of the app, with its data. `how`: docker compose
+    exec or run."""
+    command = ["docker", "compose", *how, "-T", "app"]
+    command += ["python", "-m", "fitness_tracker.database_file", action]
     try:
         return subprocess.run(
             command,
@@ -138,10 +138,14 @@ def _in_app(
 def snapshot(docker: bool) -> bytes:
     """A consistent copy that is complete and sound (HOST-12)."""
     if docker:
-        result = _in_app("snapshot")
+        # In the running app: what a container of its own writes to its output,
+        # Docker would keep in a log file, readable and not encrypted.
+        result = _in_app(["exec"], "snapshot")
         if result.returncode:
             sys.stderr.write(result.stderr.decode(errors="replace")[-2000:])
-            raise BackupError("The app could not make a copy of its database.")
+            raise BackupError(
+                "No copy of the database (error above). Does the app run?"
+            )
         data = result.stdout
     else:
         data = database_file.snapshot(db.path_from_env())
@@ -155,7 +159,10 @@ def put_into_app(data: bytes, docker: bool) -> None:
         database_file.replace_and_report(db.path_from_env(), data)
         return
     sys.stdout.flush()
-    result = _in_app("replace", stdin=database_file.framed(data), capture=False)
+    # A container of its own: also works while the app does not start, such as
+    # with a damaged database. It gets the data on its input, which is not logged.
+    once = ["run", "--rm", "--no-deps"]
+    result = _in_app(once, "replace", database_file.framed(data), capture=False)
     if result.returncode:
         sys.exit(
             "Putting back did not finish, see above. The data of the app is either"

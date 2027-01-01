@@ -1066,8 +1066,9 @@ class Backup(Server):
         for call in self.calls():
             self.assertNotIn(self.storage_key, call)
             self.assertNotIn(self.ping, call)
-        [snapshot] = [x for x in self.calls("docker compose run") if "snapshot" in x]
-        self.assertIn("--rm --no-deps -T app", snapshot)
+        # Not in a container of its own, whose output Docker would write to a log.
+        [snapshot] = [x for x in self.calls("docker") if "snapshot" in x]
+        self.assertIn("docker compose exec -T app", snapshot)
         self.assertEqual("", git_ignored_files())
 
     def test_host_12_a_second_run_keeps_the_settings_and_backs_up(self) -> None:
