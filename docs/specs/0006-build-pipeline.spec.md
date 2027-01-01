@@ -79,6 +79,8 @@ The tests run against the started container:
 - in iPhone size with WebKit, the browser engine of Safari, because the app is used on an iPhone (User)
 - in desktop size with Chromium, the browser engine of Chrome (Proposal)
 
+Each of the two runs has its own container of the same image, with its own data, and they run at the same time. (User)
+
 They check:
 
 - Add an exercise, log a workout and see it in the history (TRAINING-1)
