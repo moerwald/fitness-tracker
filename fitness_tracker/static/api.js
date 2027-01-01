@@ -51,6 +51,7 @@ import { setServerTime } from './dates.js';
  * @property {boolean} [offline] The request got no answer.
  * @property {Exercise} [existing] The exercise that already has the name.
  * @property {number} [id] The workout that the form has already created.
+ * @property {Workout} [workout] What is stored now instead of the shown workout.
  * @property {StoredWeight} [stored] The other body weight of the day.
  * @property {StoredWeight} [current] What is stored now instead of the shown value.
  */
@@ -133,16 +134,18 @@ export const addWorkout = (exerciseId, workout) =>
 
 /**
  * @param {number} id
- * @param {WorkoutInput} workout
+ * @param {WorkoutInput & { shown: Template }} workout `shown`: as the user has
+ * seen it before the change.
  * @returns {Promise<{ id: number }>}
  */
 export const changeWorkout = (id, workout) => api('PUT', `/api/workouts/${id}`, workout);
 
 /**
  * @param {number} id
+ * @param {Template} shown The workout as the user has seen it.
  * @returns {Promise<null>}
  */
-export const deleteWorkout = (id) => api('DELETE', `/api/workouts/${id}`);
+export const deleteWorkout = (id, shown) => api('DELETE', `/api/workouts/${id}`, { shown });
 
 /**
  * @param {number} exerciseId

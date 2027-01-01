@@ -2,7 +2,7 @@
 
 import * as api from './api.js';
 import { berlinDay, followDate, germanDate } from './dates.js';
-import { content, MAX_SETS, newSet, toForm, toWorkout } from './form.js';
+import { content, keepAsNew, MAX_SETS, newSet, rebase, toForm, toWorkout } from './form.js';
 import { germanNumber } from './numbers.js';
 
 /** @typedef {import('./api.js').Exercise} Exercise */
@@ -146,7 +146,13 @@ export function createTracker() {
           this.loaded = true;
           const id = this.form?.id;
           const gone = id && !workouts.some((workout) => workout.id === id);
-          if (newForm || gone || !this.form) {
+          if (gone && !newForm && this.dirty) {
+            // Deleted elsewhere while it was being changed.
+            keepAsNew(/** @type {Form} */ (this.form));
+            this.formError = '';
+            this.ignoreTaps(); // the button now creates a workout
+            this.notify('Dieses Training gibt es nicht mehr. Die Eingaben bleiben als neues Training im Formular.', true);
+          } else if (newForm || gone || !this.form) {
             this.form = toForm(template);
             this.formError = '';
           }
@@ -377,13 +383,19 @@ export function createTracker() {
       this.formError = '';
       this.run(async () => {
         const form = /** @type {Form} */ (this.form);
-        const { id, formId } = form;
+        const { id, formId, shown } = form;
         this.followDay(); // an untouched form is saved with the current day
         const workout = toWorkout(form);
         const exerciseId = /** @type {number} */ (this.selectedId);
-        await this.store(() => (id
-          ? api.changeWorkout(id, workout)
-          : api.addWorkout(exerciseId, { ...workout, form_id: formId })));
+        try {
+          await this.store(() => (id
+            ? api.changeWorkout(id, { ...workout, shown: /** @type {api.Template} */ (shown) })
+            : api.addWorkout(exerciseId, { ...workout, form_id: formId })));
+        } catch (thrown) {
+          const error = /** @type {ApiError} */ (thrown);
+          if (error.status === 409) await this.showStored(form, error);
+          throw error;
+        }
         this.notify(id ? 'Änderung gespeichert.' : 'Training gespeichert.');
         await this.reload({ newForm: true });
       }, (error) => {
@@ -393,12 +405,35 @@ export function createTracker() {
         // No answer: it may be stored, so a repeat must send the same date.
         const form = /** @type {Form} */ (this.form);
         if (!error.status) form.frozen = true;
-        if (error.status === 409) {
-          // Stored before with other values: keep the input and change that one.
-          form.id = /** @type {number} */ (error.id);
-          this.reload();
-        }
+        // The message has to be read before the next tap saves.
+        if (error.status === 409) this.ignoreTaps();
       });
+    },
+
+    /**
+     * A save was refused because of a stored workout. The history shows it, the
+     * input stays, and saving again changes that workout.
+     *
+     * @param {Form} form
+     * @param {ApiError} error
+     */
+    async showStored(form, { workout, id }) {
+      if (workout) {
+        // Changed on another device.
+        rebase(form, workout);
+        await this.reload();
+        return;
+      }
+      // The form has created it before, with other values: the answer got lost.
+      // It is changed only once the history shows it. Until then a repeated
+      // save is refused again.
+      form.frozen = true;
+      await this.reload();
+      const stored = this.workouts.find((entry) => entry.id === id);
+      if (stored) {
+        form.id = stored.id;
+        rebase(form, stored);
+      }
     },
 
     /** @param {Workout} workout */
@@ -420,7 +455,13 @@ export function createTracker() {
       const question = `Das Training vom ${this.germanDate(workout.date)} endgültig löschen?`;
       if (!await this.ask(question, 'Löschen', 'Abbrechen')) return;
       this.run(async () => {
-        await this.store(() => api.deleteWorkout(workout.id));
+        try {
+          await this.store(() => api.deleteWorkout(workout.id, workout));
+        } catch (thrown) {
+          // Changed on another device: show what is there now.
+          if (/** @type {ApiError} */ (thrown).workout) await this.reload();
+          throw thrown;
+        }
         this.workouts = this.workouts.filter(({ id }) => id !== workout.id);
         this.notify('Training gelöscht.');
         // An untouched new form follows the newest workout.

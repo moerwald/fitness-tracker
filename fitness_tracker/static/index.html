@@ -126,7 +126,8 @@
         <p class="error" role="alert" x-show="formError" x-text="formError"></p>
         <div class="row">
           <button class="primary grow"
-                  x-text="form.id ? 'Änderung speichern' : 'Training speichern'"></button>
+                  x-text="form.id ? 'Änderung speichern' : 'Training speichern'"
+                  :aria-disabled="fresh" @click="guardTap($event)"></button>
           <template x-if="form.id">
             <button type="button" @click="cancelEdit()">Abbrechen</button>
           </template>

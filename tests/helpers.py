@@ -51,6 +51,35 @@ def history(client: TestClient, exercise: dict[str, Any]) -> list[dict[str, Any]
     return workouts
 
 
+def change(
+    client: TestClient,
+    exercise: dict[str, Any],
+    workout: int,
+    body: dict[str, Any],
+    seen: dict[str, Any] | None = None,
+) -> Response:
+    """A change by a page that has shown `seen`, by default what is stored."""
+    seen = seen or stored(client, exercise, workout)
+    return client.put(f"/api/workouts/{workout}", json={**body, "shown": seen})
+
+
+def delete(
+    client: TestClient,
+    exercise: dict[str, Any],
+    workout: int,
+    seen: dict[str, Any] | None = None,
+) -> Response:
+    seen = seen or stored(client, exercise, workout)
+    body = {"shown": seen}
+    return client.request("DELETE", f"/api/workouts/{workout}", json=body)
+
+
+def stored(
+    client: TestClient, exercise: dict[str, Any], workout: int
+) -> dict[str, Any]:
+    return next(w for w in history(client, exercise) if w["id"] == workout)
+
+
 def names(client: TestClient) -> list[str]:
     return [exercise["name"] for exercise in client.get("/api/exercises").json()]
 

@@ -4,6 +4,8 @@ import { germanNumber, toNumber } from './numbers.js';
 
 export const MAX_SETS = 50; // also in workouts.py
 
+/** @typedef {import('./api.js').Template} Template */
+
 /** @typedef {{ key: number, weight: string, reps: string }} FormSet */
 
 /**
@@ -16,6 +18,8 @@ export const MAX_SETS = 50; // also in workouts.py
  * @property {string} note
  * @property {FormSet[]} sets
  * @property {string} [filled] The content at the start, to detect unsaved input.
+ * @property {Template | null} shown The workout that is being changed, as the
+ * user has seen it. The server changes it only if it is still stored like this.
  */
 
 let setKey = 0;
@@ -60,7 +64,7 @@ export function content(form) {
 }
 
 /**
- * @param {import('./api.js').Template} workout
+ * @param {Template} workout
  * @param {number | null} [id]
  * @returns {Form}
  */
@@ -69,6 +73,7 @@ export function toForm(workout, id = null) {
   const form = {
     id,
     formId: id ? null : newFormId(),
+    shown: id ? workout : null,
     date: workout.date,
     filledDate: workout.date,
     frozen: false,
@@ -78,4 +83,32 @@ export function toForm(workout, id = null) {
   };
   form.filled = content(form);
   return form;
+}
+
+/**
+ * The user has now been shown what is stored. The whole input stays, and it is
+ * unsaved as far as it differs from that.
+ *
+ * @param {Form} form Of a stored workout.
+ * @param {Template} current
+ */
+export function rebase(form, current) {
+  form.shown = current;
+  form.filled = content(toForm(current, form.id));
+  form.filledDate = current.date;
+}
+
+/**
+ * The workout of the form is gone. The input stays, for a new workout with this
+ * date (DEVICE-3).
+ *
+ * @param {Form} form
+ */
+export function keepAsNew(form) {
+  form.id = null;
+  // Kept until it is stored, so that repeating a save stores nothing twice.
+  form.formId = newFormId();
+  form.shown = null;
+  form.frozen = true; // the date does not follow midnight
+  form.filled = ''; // all of it is unsaved input
 }

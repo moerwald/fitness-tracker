@@ -5,7 +5,16 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import TODAY, Clock, add_exercise, assert_error, log, sets
+from helpers import (
+    TODAY,
+    Clock,
+    add_exercise,
+    assert_error,
+    change,
+    delete,
+    log,
+    sets,
+)
 
 
 def progress(client: TestClient, exercise: dict[str, Any]) -> dict[str, Any]:
@@ -177,8 +186,8 @@ def test_progress_11_added_changed_and_deleted_workouts_show_at_once(
     assert values(client, exercise) == [("2026-10-05", 40, 400, 10)]
 
     changed = {"date": "2026-10-06", "sets": sets((45, 10))}
-    client.put(f"/api/workouts/{workout['id']}", json=changed)
+    assert change(client, exercise, workout["id"], changed).is_success
     assert values(client, exercise) == [("2026-10-06", 45, 450, 10)]
 
-    client.delete(f"/api/workouts/{workout['id']}")
+    assert delete(client, exercise, workout["id"]).is_success
     assert values(client, exercise) == []
