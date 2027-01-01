@@ -158,10 +158,10 @@ def weights(page: Page, name: str) -> list[list[float]]:
     return [[s["weight"] for s in w["sets"]] for w in stored(page, name)]
 
 
-def change_elsewhere(page: Page, name: str, weight: float) -> None:
+def change_elsewhere(page: Page, name: str, weight: float, **also: str) -> None:
     """Another device changes the newest workout."""
     seen = stored(page, name)[0]
-    body = {**seen, "sets": [{"weight": weight, "reps": 10}], "shown": seen}
+    body = {**seen, "sets": [{"weight": weight, "reps": 10}], "shown": seen, **also}
     assert page.request.put(f"/api/workouts/{seen['id']}", data=body).ok
 
 
@@ -232,8 +232,10 @@ def test_device_1_changed_elsewhere_while_changing_it_here(app: Page) -> None:
     name = open_newest(app, (1, 40), (2, 30))
     no_reading_time(app)  # until the double tap below
     weight = app.get_by_label("Gewicht (kg)")
+    note = app.get_by_label("Notiz (optional)")
     weight.fill("45")
-    change_elsewhere(app, name, 65)
+    day = today().date().isoformat()
+    change_elsewhere(app, name, 65, note="schwer", date=day)
     # The history is loaded again, but the form was opened with 40 kg.
     app.get_by_role("article").last.get_by_role("button", name="Löschen").click()
     app.get_by_role("dialog").get_by_role("button", name="Löschen").click()
@@ -242,7 +244,11 @@ def test_device_1_changed_elsewhere_while_changing_it_here(app: Page) -> None:
     save = button(app, "Änderung speichern")
     expect(save).to_be_enabled()
     save.click()
-    expect(form_message(app)).to_contain_text("nicht gespeichert")
+    expect(form_message(app)).to_contain_text("Was du nicht geändert hast")
+    # Taken over, as they were not changed here. The changed weight stays.
+    expect(note).to_have_value("schwer")
+    expect(app.get_by_label("Datum")).to_have_value(day)
+    expect(weight).to_have_value("45")
     expect(save).to_be_enabled()  # the first message has been there long enough
     change_elsewhere(app, name, 70)  # once more: this refusal has to show it
     keep_what_appears_new(app)
@@ -254,10 +260,26 @@ def test_device_1_changed_elsewhere_while_changing_it_here(app: Page) -> None:
     tap_at_once(app, save)  # the second tap of a double tap
 
     expect(weight).to_have_value("45")
+    # Nothing was taken over this time, so that is not said.
+    expect(form_message(app)).not_to_contain_text("Was du nicht")
     assert weights(app, name) == [[70]]
     save.press("Enter")  # saved again, now that the current workout is shown
     expect(history).to_contain_text(shows("45"))
+    [workout] = stored(app, name)
+    assert (workout["date"], workout["note"]) == (day, "schwer")
     assert weights(app, name) == [[45]]
+
+    # Only the note is changed here: "45.0" is still the 45 kg that were shown.
+    history.get_by_role("button", name="Ändern").click()
+    weight.fill("45.0")
+    note.fill("leicht")
+    change_elsewhere(app, name, 80)
+    save.press("Enter")
+    expect(weight).to_have_value("80")
+    expect(note).to_have_value("leicht")
+    save.press("Enter")
+    expect(history).to_contain_text(shows("80"))
+    assert stored(app, name)[0]["note"] == "leicht"
 
 
 def test_device_2_changed_elsewhere_before_deleting_it_here(app: Page) -> None:
@@ -388,18 +410,23 @@ def test_device_4_own_change_after_a_lost_answer_is_no_other_device(app: Page) -
     save = button(app, "Änderung speichern")
     history = app.get_by_role("article")
 
+    note = app.get_by_label("Notiz (optional)")
+    note.fill("neu")
     save_without_an_answer(app, "45")
-    weight.fill("47")
+    note.fill("")  # as it was before, but not as it is stored
     save.click()
     expect(app.get_by_text("Änderung gespeichert.")).to_be_visible()
-    assert weights(app, name) == [[47]]
+    assert weights(app, name) == [[45]]
+    assert stored(app, name)[0]["note"] == ""
 
     history.get_by_role("button", name="Ändern").click()
     save_without_an_answer(app, "50")
+    weight.fill("45")  # changed back, which is a change of the stored 50 kg
     change_elsewhere(app, name, 65)  # now another device has changed it
     save.click()
     expect(form_message(app)).to_contain_text("inzwischen geändert")
     expect(history).to_contain_text(shows("65"))
+    expect(weight).to_have_value("45")
     assert weights(app, name) == [[65]]
 
     save_without_an_answer(app, "55")  # the history still shows 65 kg

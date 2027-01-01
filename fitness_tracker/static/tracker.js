@@ -438,15 +438,16 @@ export function createTracker() {
     /**
      * A save was refused because of a stored workout: changed on another device,
      * or created by this form with other values, when the answer got lost. The
-     * input stays. It changes that workout only once the history shows it: until
-     * then a repeated save is refused again.
+     * form changes that workout only once the history shows it: until then a
+     * repeated save is refused again, and the whole input stays.
      *
      * @param {Form} form
      * @param {ApiError} error
      * @returns {Promise<boolean>} false: it is gone, and that message replaces
      * the one of the refusal.
      */
-    async showStored(form, { workout, id }) {
+    async showStored(form, error) {
+      const { workout, id } = error;
       form.frozen = true;
       await this.reload();
       if (!this.loaded) return true;
@@ -457,7 +458,7 @@ export function createTracker() {
         return false;
       }
       form.id = stored.id;
-      rebase(form, stored);
+      if (rebase(form, stored)) error.message += ' Was du nicht geändert hast, zeigt jetzt den aktuellen Stand.';
       return true;
     },
 

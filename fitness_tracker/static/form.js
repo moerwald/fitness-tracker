@@ -90,17 +90,50 @@ export function toForm(workout, id = null) {
 }
 
 /**
- * The user has now been shown what is stored. The whole input stays, and it is
- * unsaved as far as it differs from that.
+ * Date, note and the list of sets each take the current value if the user did
+ * not change them, compared with the workout that they had seen (DEVICE-1). What
+ * was sent without an answer has been changed by the user, also if they have
+ * typed the old value again since.
+ *
+ * @param {Form} form
+ * @param {Template} current
+ * @returns {boolean} Whether the form shows something else now.
+ */
+function takeUnchanged(form, current) {
+  // A form that has created the workout itself has no earlier version of it.
+  if (!form.shown) return false;
+  const seen = toWorkout(toForm(form.shown, form.id)); // the sets as typed numbers
+  const input = toWorkout(form);
+  const latest = toForm(current, form.id);
+  const now = toWorkout(latest);
+  /** @param {(workout: Sent) => string} part */
+  const outdated = (part) =>
+    [input, ...form.unanswered].every((workout) => part(workout) === part(seen))
+    && part(input) !== part(now);
+  const date = outdated((workout) => workout.date);
+  const note = outdated((workout) => storedNote(workout.note));
+  const sets = outdated((workout) => JSON.stringify(workout.sets));
+  if (date) form.date = latest.date;
+  if (note) form.note = latest.note;
+  if (sets) form.sets = latest.sets;
+  return date || note || sets;
+}
+
+/**
+ * The user has now been shown what is stored. What they have changed stays, the
+ * rest shows that, and the input is unsaved as far as it differs from it.
  *
  * @param {Form} form Of a stored workout.
  * @param {Template} current
+ * @returns {boolean} As takeUnchanged.
  */
 export function rebase(form, current) {
+  const taken = takeUnchanged(form, current);
   form.shown = current;
   form.unanswered = [];
   form.filled = content(toForm(current, form.id));
   form.filledDate = current.date;
+  return taken;
 }
 
 /**
