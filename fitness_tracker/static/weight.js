@@ -39,6 +39,7 @@ import { toNumber } from './numbers.js';
  * @property {() => void} ignoreTaps
  * @property {(action: () => Promise<void>, onError?: (error: ApiError) => void) => Promise<void>} run
  * @property {(change: () => Promise<unknown>) => Promise<void>} store
+ * @property {() => boolean} weightInput
  */
 
 /**
@@ -68,6 +69,11 @@ export function createWeight() {
     /** @returns {Around & { germanNumber: (number: number) => string }} */
     get around() {
       return /** @type {any} */ (this);
+    },
+
+    // The tracker asks before logging out, and cannot see into this component.
+    init() {
+      this.around.weightInput = () => this.draftDirty;
     },
 
     /** @returns {boolean} Unsaved input. */

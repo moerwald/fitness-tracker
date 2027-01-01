@@ -3,6 +3,7 @@
 import * as api from './api.js';
 import { berlinDay, followDate, germanDate } from './dates.js';
 import { content, isStored, keepAsNew, MAX_SETS, newSet, rebase, toForm, toWorkout } from './form.js';
+import { createLogin } from './login.js';
 import { germanNumber } from './numbers.js';
 
 /** @typedef {import('./api.js').Exercise} Exercise */
@@ -30,6 +31,7 @@ export function createTracker() {
   return {
     // Only for the type check: it adds nothing, Alpine provides these itself.
     .../** @type {AlpineMagics} */ ({}),
+    ...createLogin(),
     maxSets: MAX_SETS,
     tab: /** @type {'training' | 'progress'} */ ('training'),
     storing: false, // a workout is being saved or deleted
@@ -58,6 +60,7 @@ export function createTracker() {
     turn: 0, // of reload(), so that only the latest one counts
 
     init() {
+      api.onLoggedOut((error) => this.lock(error));
       setInterval(() => this.followDay(), 10000);
       this.run(() => this.reload());
     },
@@ -115,6 +118,8 @@ export function createTracker() {
         await action();
       } catch (thrown) {
         const error = /** @type {ApiError} */ (thrown);
+        // The login has ended: the page asks for the password, see lock().
+        if (error.status === 401) return;
         if (error.status === 404) {
           // Deleted elsewhere: show what is really there.
           this.notify(error.message, true);
@@ -136,6 +141,7 @@ export function createTracker() {
         if (turn !== this.turn) return;
         this.exercises = exercises.sort(byName);
         this.exercisesLoaded = true;
+        if (this.access === 'unknown') this.access = 'in';
         if (this.selectedId !== null && !this.selected) {
           this.clear(null);
           this.notify('Diese Übung gibt es nicht mehr.', true);
@@ -169,7 +175,8 @@ export function createTracker() {
         if (newForm) this.form = null;
         this.workouts = [];
         this.loaded = false;
-        this.loadError = `Laden fehlgeschlagen. ${/** @type {ApiError} */ (error).message}`;
+        const { status, message } = /** @type {ApiError} */ (error);
+        this.loadError = status === 401 ? '' : `Laden fehlgeschlagen. ${message}`;
       }
     },
 
@@ -242,8 +249,12 @@ export function createTracker() {
     onVisibility() {
       if (document.visibilityState !== 'visible') return;
       this.followDay();
+      // The password is asked for: the next request comes after it.
+      if (this.busy || this.access === 'out' || this.access === 'setup') return;
       // Not through run(): this must not block or swallow what the user does.
-      if (this.missing && !this.busy) this.reload();
+      if (this.missing) this.reload();
+      // Logged out elsewhere meanwhile: then nothing is shown anymore.
+      else if (this.access === 'in') api.listExercises().catch(() => {});
     },
 
     /**
@@ -252,6 +263,8 @@ export function createTracker() {
      * @param {string} no
      */
     ask(question, yes, no) {
+      // Nothing lies on top of the password form.
+      if (this.access !== 'in') return Promise.resolve(false);
       const dialog = this.$refs.confirm;
       // The event 'close' comes with the next frame. A late one of the question
       // before must not answer this one.

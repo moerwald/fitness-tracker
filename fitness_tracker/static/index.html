@@ -13,6 +13,7 @@
   <link rel="modulepreload" href="/static/api.js">
   <link rel="modulepreload" href="/static/dates.js">
   <link rel="modulepreload" href="/static/form.js">
+  <link rel="modulepreload" href="/static/login.js">
   <link rel="modulepreload" href="/static/numbers.js">
   <link rel="modulepreload" href="/static/progress.js">
   <link rel="modulepreload" href="/static/plot.js">
@@ -21,9 +22,43 @@
   <script defer src="/static/vendor/alpine-3.17.6.min.js"></script>
 </head>
 <body>
-<main x-data="tracker" x-cloak @visibilitychange.document="onVisibility()" :class="[tab, weightShown && 'weight']">
+<main x-data="tracker" x-cloak @visibilitychange.document="onVisibility()" @pageshow.window="onReturn($event)"
+      :class="[tab, weightShown && 'weight']">
   <h1>Fitness-Tracker</h1>
 
+  <template x-if="access === 'setup'">
+    <section class="card">
+      <p role="alert" x-text="loginError"></p>
+      <div class="row">
+        <button type="button" @click="startAgain()">Erneut laden</button>
+      </div>
+    </section>
+  </template>
+
+  <!-- Always in the page, so that the password manager finds it. -->
+  <form class="card stack" method="post" novalidate x-show="access === 'out'" @submit.prevent="logIn()">
+    <!-- A password manager stores a name with each password. -->
+    <input class="offscreen" type="text" name="username" autocomplete="username" value="Fitness-Tracker"
+           readonly tabindex="-1" aria-hidden="true">
+    <label>Passwort
+      <input x-ref="password" type="password" name="password" autocomplete="current-password"
+             x-model="passwordInput">
+    </label>
+    <p class="error" role="alert" x-show="loginError" x-text="loginError"></p>
+    <button class="primary" :disabled="loggingIn">Anmelden</button>
+  </form>
+
+  <div class="card" role="alert"
+       x-show="loadError && access !== 'out' && access !== 'setup' && !(tab === 'progress' && selected && !weightShown)">
+    <p class="error wrap" x-text="loadError"></p>
+    <div class="row">
+      <button type="button" @click="retry()" :disabled="busy">Erneut laden</button>
+    </div>
+  </div>
+
+  <!-- All that shows data or input. Hidden without a login, not removed: the
+       input stays (LOGIN-7). -->
+  <div x-show="access === 'in'">
   <div class="tabs" role="tablist" aria-label="Ansicht"
        @keydown.left.prevent="otherTab()" @keydown.right.prevent="otherTab()">
     <button type="button" role="tab" id="tab-training" aria-controls="panel-training"
@@ -32,13 +67,6 @@
     <button type="button" role="tab" id="tab-progress" aria-controls="panel-progress"
             :aria-selected="tab === 'progress'" :tabindex="tab === 'progress' ? 0 : -1"
             @click="showTab('progress')">Fortschritt</button>
-  </div>
-
-  <div class="card" role="alert" x-show="loadError && !(tab === 'progress' && selected && !weightShown)">
-    <p class="error wrap" x-text="loadError"></p>
-    <div class="row">
-      <button type="button" @click="retry()" :disabled="busy">Erneut laden</button>
-    </div>
   </div>
 
   <div id="panel-training" role="tabpanel" aria-labelledby="tab-training" x-show="tab === 'training'">
@@ -164,7 +192,7 @@
   </div>
 
   <div id="panel-progress" role="tabpanel" aria-labelledby="tab-progress"
-       x-data="progress" x-show="tab === 'progress'" x-effect="follow(tab, subject, storing)"
+       x-data="progress" x-show="tab === 'progress'" x-effect="logins, follow(tab, subject, storing)"
        @visibilitychange.document="onVisibility()">
   <div x-data="bodyweight" x-effect="tend(today, pointsOf, weightShown, points)">
   <section class="card">
@@ -254,7 +282,14 @@
   </div>
   </div>
 
-  <div class="toast" role="status" x-show="message" x-text="message" :class="{ failed }" @click="message = ''"></div>
+  <!-- Not below the chart of an exercise: that fits on the screen (PROGRESS-12). -->
+  <div class="row account" x-show="!(tab === 'progress' && !weightShown)">
+    <button type="button" @click="logOut()" :disabled="busy">Abmelden</button>
+    <button type="button" @click="logOutEverywhere()" :disabled="busy">Überall abmelden</button>
+  </div>
+  </div>
+
+  <div class="toast" role="status" x-show="message && access === 'in'" x-text="message" :class="{ failed }" @click="message = ''"></div>
 
   <dialog x-ref="confirm">
     <form method="dialog">

@@ -48,6 +48,7 @@ import { setServerTime } from './dates.js';
  * @typedef {object} ApiError
  * @property {string} message
  * @property {number} [status]
+ * @property {boolean} [password_missing] No password is set on the server yet.
  * @property {boolean} [offline] The request got no answer.
  * @property {Exercise} [existing] The exercise that already has the name.
  * @property {number} [id] The workout that the form has already created.
@@ -56,6 +57,20 @@ import { setServerTime } from './dates.js';
  * @property {StoredWeight} [current] What is stored now instead of the shown value.
  */
 
+const LOGIN = '/api/login';
+
+let onRefused = (/** @type {ApiError} */ _error) => {};
+let logins = 0; // so far in this page
+
+/**
+ * Called when the server refuses a request because the login has ended.
+ *
+ * @param {(error: ApiError) => void} callback
+ */
+export function onLoggedOut(callback) {
+  onRefused = callback;
+}
+
 /**
  * @param {'GET' | 'POST' | 'PUT' | 'DELETE'} method
  * @param {string} url
@@ -63,12 +78,15 @@ import { setServerTime } from './dates.js';
  * @returns {Promise<any>} The answer as JSON, null if it has none.
  */
 async function api(method, url, body) {
+  const login = logins;
   let response;
   try {
     response = await fetch(url, {
       method,
       headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
+      // With it the server knows that a login came over HTTPS.
+      referrerPolicy: 'same-origin',
       signal: AbortSignal.timeout?.(20000),
     });
   } catch {
@@ -83,12 +101,29 @@ async function api(method, url, body) {
   } catch {
     throw { message: 'Unerwartete Antwort vom Server.' };
   }
+  if (response.status === 401 && url !== LOGIN) {
+    // Sent before the last login, and refused, so nothing is stored: once more.
+    if (login !== logins) return api(method, url, body);
+    onRefused(data);
+  }
   if (!response.ok) throw { ...data, status: response.status };
   return data;
 }
 
 // One function for each request, so that the type check knows what is sent and
 // what comes back.
+
+/** @param {string} password */
+export async function logIn(password) {
+  await api('POST', LOGIN, { password });
+  logins += 1;
+}
+
+/** @returns {Promise<null>} */
+export const logOut = () => api('POST', '/api/logout');
+
+/** @returns {Promise<null>} */
+export const logOutEverywhere = () => api('POST', '/api/logout-all');
 
 /** @returns {Promise<Exercise[]>} */
 export const listExercises = () => api('GET', '/api/exercises');
