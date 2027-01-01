@@ -53,7 +53,7 @@ For scripts, `--stdin` reads the password from the first line of standard input.
 
 The app on a small rented server, reachable only by your own devices through [Tailscale](https://tailscale.com), with HTTPS. It is not public, and no domain is needed.
 
-**Do not use it for real data yet.** There is no backup of the server until part 2 of [specification 0007](docs/specs/0007-hosting.spec.md) is built: a broken or deleted server means lost data.
+**Use it for real data only when the [backup](#backup) is set up and its [check list](#check-the-backup) is done.** Without a backup, a broken or deleted server means lost data.
 
 ### Before: the accounts
 
@@ -81,11 +81,12 @@ git clone https://github.com/moerwald/fitness-tracker /opt/fitness-tracker
 bash /opt/fitness-tracker/server/setup.sh
 ```
 
-The script installs Docker and Tailscale, switches SSH to keys only, turns on automatic security updates, builds and starts the app and sets up HTTPS. It asks for no key or password. Running it again is safe. It stops for you:
+The script installs Docker and Tailscale, switches SSH to keys only, turns on automatic security updates, builds and starts the app, sets up HTTPS and the nightly job. Running it again is safe. It stops for you:
 
 1. **A link.** Open it to add the server to your network, and approve the server on the page [Machines](https://login.tailscale.com/admin/machines).
 2. **Key expiry,** if it is on. In [Machines](https://login.tailscale.com/admin/machines): the server → "..." → **Disable key expiry**. Without this, the server drops out of your network after some months.
 3. **The firewall.** On your computer, with Tailscale on, in a second terminal: `ssh root@<name>.<your-tailnet>.ts.net fitness-tracker-ssh-test`. When it says OK, type `yes` in the first window. Only then does the server close for the internet. Without this login, or with another answer, nothing is closed; run the script again later.
+4. **The backup.** Answer `yes` once you have what [Backup](#backup) lists, otherwise `no` and run the script again later.
 
 Then set the password on the server:
 
@@ -116,6 +117,8 @@ fitness-tracker-update
 It gets the newest `main`, builds it and starts it. The data stays. If the build fails, the old version keeps running. It does nothing if files or commits were changed on the server. The last lines say what happened.
 
 If the new version does not answer: look at the log, and run the command again once `main` is fixed. Going back to the old version by itself comes with part 3.
+
+On a server that was set up before the backup existed, run `fitness-tracker-update`, then `bash /opt/fitness-tracker/server/setup.sh` once.
 
 Ubuntu, Tailscale and Docker install their updates by themselves, once a day in the morning (UTC). If one needs a restart, the server restarts at 02:30 UTC. An update of Docker makes the app offline for a short time. The logs of the app: `cd /opt/fitness-tracker && docker compose logs app`.
 
@@ -153,7 +156,112 @@ In Docker the file is on the volume `fitness-tracker_data`, separate from the `d
 
 ## Backup
 
-Without Docker: stop the app and copy the database file somewhere safe. To restore, stop the app and copy the file back.
+Every night at 01:15 UTC the server takes a copy of the database while the app runs, checks it, encrypts it with [age](https://age-encryption.org) and sends it to [Backblaze B2](https://www.backblaze.com/cloud-storage). Then it reports OK to [Healthchecks.io](https://healthchecks.io), which sends an e-mail when no OK comes. A server that was off makes the backup when it is on again.
+
+The storage keeps every daily backup for 30 days and the first backup of each month for 12 months. The server has only the public key, so it cannot read them. Its storage key cannot delete them, and Object Lock keeps them also against hiding and overwriting. How and why: [ADR 0009](docs/adr/0009-backup.adr.md).
+
+### 1. Accounts
+
+- **Backblaze:** choose the region **EU Central** when you sign up. It cannot be changed later. Switch on a second factor (an authenticator app).
+- **Healthchecks.io:** switch on a second factor.
+
+### 2. Two buckets
+
+Create two private buckets with **Object Lock enabled**, for example `<something>-daily` and `<something>-monthly`. Then set for each:
+
+| | daily | monthly |
+|---|---|---|
+| Object Lock, default retention | **Governance**, 30 days | **Governance**, 366 days |
+| Lifecycle rule (custom, empty prefix): hide after upload | 31 days | 367 days |
+| Lifecycle rule: delete after hiding | 1 day | 1 day |
+
+Governance mode means that the server cannot remove the lock, but you can, with your account. The lifecycle rules delete old backups; they skip files that are still locked. Note the **Endpoint** of the buckets (`s3.eu-central-….backblazeb2.com`).
+
+### 3. The storage key of the server
+
+The website cannot create a key this small (its "Read and Write" keys can delete). Use the command line tool of Backblaze on your own computer:
+
+```sh
+uvx b2 account authorize   # asks for the master keyID and key (page "Application Keys")
+uvx b2 key create --bucket <daily> --bucket <monthly> fitness-tracker-server listFiles,readFiles,writeFiles,readFileRetentions
+uvx b2 account clear
+```
+
+It prints the keyID and the key, which is shown only once. Keep both in your password manager. Never give this key more rights. If the test backup says `AccessDenied` for the storage, create the key without the two `--bucket` (it then covers all buckets of the account).
+
+### 4. The key pair of the backups
+
+On your own computer, never on the server. Install age (Windows: `winget install --id FiloSottile.age`, macOS: `brew install age`, Ubuntu: `apt install age`), then:
+
+```sh
+age-keygen -pq=false   # age older than 1.4 does not know -pq: run age-keygen alone
+```
+
+`-pq=false`, because the age of Ubuntu on the server cannot use the newer kind of key. It prints a public key (`age1…`) and the secret key (`AGE-SECRET-KEY-1…`). Store **both** in your password manager, then close the terminal. Do not save them to a file.
+
+**If you lose the secret key, nobody can read the backups anymore, not you and not Backblaze.**
+
+### 5. The ping
+
+On Healthchecks.io, create a check with the schedule **Cron** `15 1 * * *`, time zone **UTC**, grace time 3 hours. E-mail to you is on by default. Copy its ping URL.
+
+### 6. Set it up
+
+`server/setup.sh` asks for the endpoint, the two buckets, the keyID, the key, the public key and the ping URL. The key and the URL are not shown while you paste them. They are stored in `/etc/fitness-tracker/backup.json`, which only root can read. Then it makes a first backup. To change a value later: `fitness-tracker-backup configure`.
+
+```sh
+fitness-tracker-backup          # a backup at once
+fitness-tracker-backup list     # what the storage holds
+journalctl -u fitness-tracker-nightly   # what happened at night
+```
+
+### Put a backup back
+
+On the server:
+
+```sh
+fitness-tracker-restore
+```
+
+Choose a backup from the list, paste the secret key (it is not shown and not stored) and type `yes`. A wrong key or a damaged file changes nothing. The data that was there is kept in a file next to the database. All devices have to log in again, with the password that was valid when the backup was made.
+
+**On a new server:** set it up [as above](#6-set-it-up), with a new storage key (step 3) and your public key, then run `fitness-tracker-restore`. The list also has the backups of the old server. The first backup that setup makes is of the empty app, so choose an older one.
+
+**On your own computer:** install age and check out the project. Then, in its folder, one of:
+
+```sh
+uv run python -m fitness_tracker.backup restore            # without Docker, into data/
+docker compose build && uv run python -m fitness_tracker.backup restore --docker
+```
+
+It asks for the endpoint, the buckets, the keyID and the key, and stores none of them.
+
+**The kept files** are not encrypted. On the server, list them, put one back, or delete them once you are sure:
+
+```sh
+cd /opt/fitness-tracker
+docker compose exec app ls /data
+docker compose run --rm --no-deps -T app python -m fitness_tracker.database_file put-back /data/<file>
+docker compose exec app rm /data/<file>
+```
+
+Without Docker they are in `data/`: `uv run python -m fitness_tracker.database_file put-back data/<file>`.
+
+**After a break-in** into the server, set up a new one and take a backup from **before** the break-in: whoever had the server could add forged backups, but not change old ones. Delete the old storage key at Backblaze and set a new password.
+
+### Check the backup
+
+Do this once, after the setup:
+
+- [ ] `fitness-tracker-backup` ends with "The backup is done.", and the check on Healthchecks.io is green.
+- [ ] Backblaze, both buckets: the file is there and has a lock date. The lifecycle rules are as in the table.
+- [ ] A failure sends an e-mail: `cd /opt/fitness-tracker && docker compose stop app && fitness-tracker-backup; docker compose start app`.
+- [ ] The server's key cannot delete: on your computer, `uvx b2 account authorize` with the **server's** key, then `uvx b2 rm --versions b2://<daily>/<name of a backup>` is refused. Afterwards `uvx b2 account clear`.
+- [ ] Put a real backup back: right after `fitness-tracker-backup`, run `fitness-tracker-restore` with the newest one. Log in, and the data is there.
+- [ ] Next day: `fitness-tracker-backup list` shows a backup of the night.
+- [ ] After five weeks: the daily bucket holds no file older than about 32 days.
+
+A copy by hand, without all of this: stop the app and copy the database file.
 
 ## Checks
 
@@ -164,7 +272,7 @@ GitHub Actions runs these checks for every pull request and every change on `mai
 | `code` | lock file, Python, JavaScript, CSS, HTML and shell script lint, type checks for Python and JavaScript |
 | `backend-tests` | `pytest` |
 | `build` | builds the Docker image that the later checks use |
-| `container` | the app starts, and a saved workout survives a new container and a crash; it works under the address of a server; the scripts of the server are tested |
+| `container` | the app starts, and a saved workout survives a new container and a crash; it works under the address of a server; the scripts of the server are tested; a backup goes into a test storage and back |
 | `browser` | iPhone size with WebKit, desktop size with Chromium. A failed run has the screenshots for download. |
 | `secret-scan` | passwords, keys and tokens in the files and the history |
 | `dependency-scan` | known problems in the Python libraries |
@@ -178,7 +286,7 @@ Not scanned, a known and accepted limit: the stored JavaScript libraries, and Py
 
 GitHub stops the weekly run after 60 days without activity in the repository. To turn it on again: **Actions** → **pipeline** → **Enable workflow**.
 
-Dependabot opens pull requests once a week, for versions that are at least 7 days old. Updated by hand: the versions of Node, uv and Python in `.github/workflows/pipeline.yml`, of the scanners in `ci/get_scanner.sh`, of ShellCheck in the workflow, and of the Ubuntu image in `ci/server_test.Dockerfile`. When Dependabot moves the image in the `Dockerfile` to a new Python version, change `UV_PYTHON` in the workflow too.
+Dependabot opens pull requests once a week, for versions that are at least 7 days old. Updated by hand: the versions of Node, uv and Python in `.github/workflows/pipeline.yml`, of the scanners in `ci/get_scanner.sh`, of ShellCheck in the workflow, of the Ubuntu image in `ci/server_test.Dockerfile`, and of the test storage in `ci/backup_test.py`. When Dependabot moves the image in the `Dockerfile` to a new Python version, change `UV_PYTHON` in the workflow too.
 
 A pull request can change the checks themselves. Before you merge one from someone else, look at its changes in `.github/`, `ci/` (also the scanner configuration), `Dockerfile` and the lock files (`uv.lock`, `package-lock.json`). Read the whole pull request before you run its checks on your own computer: they execute its code, and `npm run lint` executes the modules of the page too.
 
@@ -192,6 +300,7 @@ docker build -t fitness-tracker .
 python3 ci/container.py check
 docker build -t server-test -f ci/server_test.Dockerfile ci   # the scripts of the server
 docker run --rm --network none -v "$PWD:/repo:ro" server-test python3 /repo/ci/server_test.py
+python3 ci/backup_test.py   # Linux, with age installed
 ```
 
 Browser tests. They run only against the test app, which has its own port (8765) and data, so your own app can keep running.
