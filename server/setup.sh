@@ -467,7 +467,11 @@ main() {
   key_expiry_warning || true
   funnel_warning
   backup_warning
-  [[ $BACKUP != failed ]] || return 1
+  if [[ $BACKUP == failed ]]; then
+    printf '\nWARNING: THE BACKUP DOES NOT WORK YET, see above. Correct the values with\n'
+    printf '  fitness-tracker-backup configure\nthen try it: fitness-tracker-backup\n'
+    return 1
+  fi
   return "$OPEN"
 }
 
