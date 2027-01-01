@@ -1,6 +1,7 @@
 import math
 import sqlite3
-from typing import Annotated, Any
+import sys
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
@@ -9,7 +10,7 @@ from pydantic import BeforeValidator, model_validator
 from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
 from fitness_tracker.exercises import require_exercise
-from fitness_tracker.validation import Day, InputModel, Model, is_text
+from fitness_tracker.validation import STORED_DAY, Day, InputModel, Model, is_text
 
 MAX_NOTE_LENGTH = 2000
 MAX_WEIGHT = 1000
@@ -73,6 +74,40 @@ def _check_form_id(value: object) -> str | None:
     return value
 
 
+# Day, note and the sets (weight and reps) in their order: all that can differ
+# between two states of a workout.
+type Content = tuple[str, str, list[tuple[float, int]]]
+
+
+def _check_shown(value: object) -> Content:
+    """A workout that the page has got from the server.
+
+    Only the types are checked, and what the database itself guarantees: a
+    stored workout must be accepted, also if it breaks today's rules.
+    """
+    invalid = ValueError(INVALID_REQUEST)
+    if not isinstance(value, dict):
+        raise invalid
+    day, note, sets = value.get("date"), value.get("note"), value.get("sets")
+    if not isinstance(day, str) or not STORED_DAY.fullmatch(day):
+        raise invalid
+    if not is_text(note) or not isinstance(sets, list):
+        raise invalid
+    content = []
+    for item in sets:
+        if not isinstance(item, dict):
+            raise invalid
+        weight, reps = item.get("weight"), item.get("reps")
+        # Compared before it becomes a float, which a huge whole number cannot.
+        if type(weight) not in (int, float) or type(reps) is not int:
+            raise invalid
+        assert isinstance(weight, int | float)
+        if not 0 <= weight <= sys.float_info.max or reps < 1:  # also NaN
+            raise invalid
+        content.append((float(weight), reps))
+    return day, note, content
+
+
 # The order of the fields is the order of the checks.
 class SetIn(InputModel):
     weight: Annotated[float, BeforeValidator(_check_weight)]
@@ -90,6 +125,16 @@ class WorkoutIn(InputModel):
     date: Day
     note: Annotated[str, BeforeValidator(_check_note)]
     sets: Annotated[list[SetIn], BeforeValidator(_check_sets)]
+
+
+class ShownIn(InputModel):
+    """The workout to change or delete, as the user has seen it."""
+
+    shown: Annotated[Content, BeforeValidator(_check_shown)]
+
+
+class ChangeIn(ShownIn, WorkoutIn):  # the fields of WorkoutIn come first
+    pass
 
 
 class NewWorkoutIn(WorkoutIn):
@@ -122,6 +167,11 @@ class ChangedError(Error):
     id: int
 
 
+class OutdatedError(Error):
+    # Not `id`: that belongs to a form that has already created its workout.
+    workout: Workout
+
+
 def _not_found() -> ApiError:
     return ApiError("Dieses Training gibt es nicht mehr.", 404)
 
@@ -148,20 +198,44 @@ def _history(conn: sqlite3.Connection, exercise_id: int) -> list[Workout]:
     return list(workouts.values())
 
 
+def _stored(conn: sqlite3.Connection, workout_id: int) -> Workout:
+    query = "SELECT day, note FROM workout WHERE id = ?"
+    row = conn.execute(query, (workout_id,)).fetchone()
+    if not row:
+        raise _not_found()
+    query = (
+        "SELECT weight, reps FROM workout_set WHERE workout_id = ? ORDER BY position"
+    )
+    sets = conn.execute(query, (workout_id,)).fetchall()
+    return Workout(
+        id=workout_id,
+        date=row["day"],
+        note=row["note"],
+        sets=[SetOut(weight=s["weight"], reps=s["reps"]) for s in sets],
+    )
+
+
+def _content(workout: Workout | WorkoutIn) -> Content:
+    sets = [(s.weight, s.reps) for s in workout.sets]
+    # Only a template has a set without weight.
+    return workout.date, workout.note, cast(list[tuple[float, int]], sets)
+
+
+def _require_shown(current: Workout, shown: Content, refused: str) -> None:
+    """Refuses to touch a workout that the user has not seen (DEVICE-1, 2)."""
+    if _content(current) != shown:
+        message = f"Dieses Training wurde inzwischen geändert. {refused}"
+        raise ApiError(OutdatedError(message=message, workout=current), 409)
+
+
 def _repeated_workout(
     conn: sqlite3.Connection, form_id: str | None, exercise_id: int, new: WorkoutIn
 ) -> Saved:
     """The answer for a form that has already created a workout."""
     query = "SELECT id, exercise_id FROM workout WHERE form_id = ?"
     row = conn.execute(query, (form_id,)).fetchone()
-    stored = next(w for w in _history(conn, row["exercise_id"]) if w.id == row["id"])
-    if (
-        row["exercise_id"] != exercise_id
-        or stored.date != new.date
-        or stored.note != new.note
-        or [(s.weight, s.reps) for s in stored.sets]
-        != [(s.weight, s.reps) for s in new.sets]
-    ):
+    stored = _stored(conn, row["id"])
+    if row["exercise_id"] != exercise_id or _content(stored) != _content(new):
         message = (
             "Dieses Training wurde schon mit anderen Werten gespeichert. Erneut"
             " speichern, um es zu ändern."
@@ -231,10 +305,14 @@ def change_workout(
     workout_id: Id, body: dict[Any, Any], database: Database, today: Today
 ) -> Saved:
     with database() as conn:
-        query = "SELECT 1 FROM workout WHERE id = ?"
-        if not conn.execute(query, (workout_id,)).fetchone():
-            raise _not_found()
-        new = read(WorkoutIn, body, {"today": today})
+        _stored(conn, workout_id)  # 404 before anything about the body
+        new = read(ChangeIn, body, {"today": today})  # without the write lock
+        # Nobody else writes between looking at the workout and changing it.
+        conn.execute("BEGIN IMMEDIATE")
+        current = _stored(conn, workout_id)  # it can have changed meanwhile
+        if _content(current) == _content(new):
+            return Saved(id=workout_id)  # saved already, as after a lost answer
+        _require_shown(current, new.shown, "Deine Änderung wurde nicht gespeichert.")
         conn.execute(
             "UPDATE workout SET day = ?, note = ? WHERE id = ?",
             (new.date, new.note, workout_id),
@@ -245,8 +323,10 @@ def change_workout(
 
 
 @router.delete("/api/workouts/{workout_id}", status_code=204)
-def delete_workout(workout_id: Id, database: Database) -> None:
+def delete_workout(workout_id: Id, body: dict[Any, Any], database: Database) -> None:
     with database() as conn:
-        cursor = conn.execute("DELETE FROM workout WHERE id = ?", (workout_id,))
-        if not cursor.rowcount:
-            raise _not_found()
+        _stored(conn, workout_id)
+        shown = read(ShownIn, body).shown
+        conn.execute("BEGIN IMMEDIATE")
+        _require_shown(_stored(conn, workout_id), shown, "Es wurde nicht gelöscht.")
+        conn.execute("DELETE FROM workout WHERE id = ?", (workout_id,))

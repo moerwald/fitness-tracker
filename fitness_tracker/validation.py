@@ -35,6 +35,10 @@ class InputModel(Model):
         return value
 
 
+# The form of a stored day.
+STORED_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
 def is_text(value: object) -> TypeGuard[str]:
     if not isinstance(value, str):
         return False
@@ -49,7 +53,7 @@ def _check_day(value: object, info: ValidationInfo) -> str:
     invalid = ValueError("Bitte ein gültiges Datum eingeben.")
     if not isinstance(value, str):
         raise invalid
-    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+    if not STORED_DAY.fullmatch(value):
         raise invalid
     try:
         day = date.fromisoformat(value)

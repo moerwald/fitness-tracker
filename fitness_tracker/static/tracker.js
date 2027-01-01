@@ -2,7 +2,7 @@
 
 import * as api from './api.js';
 import { berlinDay, followDate, germanDate } from './dates.js';
-import { content, MAX_SETS, newSet, toForm, toWorkout } from './form.js';
+import { content, isStored, keepAsNew, MAX_SETS, newSet, rebase, toForm, toWorkout } from './form.js';
 import { germanNumber } from './numbers.js';
 
 /** @typedef {import('./api.js').Exercise} Exercise */
@@ -19,6 +19,9 @@ const byName = (a, b) => a.name.localeCompare(b.name, 'de');
 // A double tap must not answer a question, or save over a value, that nobody has
 // read yet.
 const READING_TIME = 400; // milliseconds
+
+const GONE = 'Dieses Training gibt es nicht mehr.';
+const GONE_INPUT_KEPT = `${GONE} Die Eingaben bleiben als neues Training im Formular.`;
 
 // Getters need their type written down: TypeScript cannot work it out from `this`.
 export function createTracker() {
@@ -72,7 +75,9 @@ export function createTracker() {
     /** @returns {boolean} */
     get dirty() {
       const { form } = this;
-      return form !== null && (content(form) !== form.filled || form.date !== form.filledDate);
+      // A change without an answer may not be stored: it is not given up.
+      return form !== null && (content(form) !== form.filled || form.date !== form.filledDate
+        || form.unanswered.length > 0);
     },
 
     // Counted like in the server: characters, not UTF-16 units.
@@ -146,7 +151,13 @@ export function createTracker() {
           this.loaded = true;
           const id = this.form?.id;
           const gone = id && !workouts.some((workout) => workout.id === id);
-          if (newForm || gone || !this.form) {
+          if (gone && !newForm && this.dirty) {
+            // Deleted elsewhere while it was being changed.
+            keepAsNew(/** @type {Form} */ (this.form));
+            this.formError = '';
+            this.ignoreTaps(); // the button now creates a workout
+            this.notify(GONE_INPUT_KEPT, true);
+          } else if (newForm || gone || !this.form) {
             this.form = toForm(template);
             this.formError = '';
           }
@@ -381,9 +392,18 @@ export function createTracker() {
         this.followDay(); // an untouched form is saved with the current day
         const workout = toWorkout(form);
         const exerciseId = /** @type {number} */ (this.selectedId);
-        await this.store(() => (id
-          ? api.changeWorkout(id, workout)
-          : api.addWorkout(exerciseId, { ...workout, form_id: formId })));
+        try {
+          await this.store(() => (id
+            ? this.overOwnChange(form.unanswered, /** @type {api.Template} */ (form.shown),
+              (shown) => api.changeWorkout(id, { ...workout, shown }))
+            : api.addWorkout(exerciseId, { ...workout, form_id: formId })));
+        } catch (thrown) {
+          const error = /** @type {ApiError} */ (thrown);
+          // No answer: the change may be stored.
+          if (id && !error.status) form.unanswered.push(workout);
+          if (error.status === 409 && !await this.showStored(form, error)) return;
+          throw error;
+        }
         this.notify(id ? 'Änderung gespeichert.' : 'Training gespeichert.');
         await this.reload({ newForm: true });
       }, (error) => {
@@ -393,17 +413,61 @@ export function createTracker() {
         // No answer: it may be stored, so a repeat must send the same date.
         const form = /** @type {Form} */ (this.form);
         if (!error.status) form.frozen = true;
-        if (error.status === 409) {
-          // Stored before with other values: keep the input and change that one.
-          form.id = /** @type {number} */ (error.id);
-          this.reload();
-        }
+        // The message has to be read before the next tap saves.
+        if (error.status === 409) this.ignoreTaps();
       });
+    },
+
+    /**
+     * Sends a change or a deletion. If it is refused only because an earlier
+     * change of this form is stored, whose answer got lost, no other device has
+     * changed anything: it is sent once more, for what is stored (DEVICE-4).
+     *
+     * @param {api.WorkoutInput[]} unanswered
+     * @param {api.Template} shown
+     * @param {(shown: api.Template) => Promise<unknown>} send
+     */
+    async overOwnChange(unanswered, shown, send) {
+      try {
+        await send(shown);
+      } catch (thrown) {
+        const { workout } = /** @type {ApiError} */ (thrown);
+        if (!workout || !unanswered.some((sent) => isStored(sent, workout))) throw thrown;
+        await send(workout);
+      }
+    },
+
+    /**
+     * A save was refused because of a stored workout: changed on another device,
+     * or created by this form with other values, when the answer got lost. The
+     * form changes that workout only once the history shows it: until then a
+     * repeated save is refused again, and the whole input stays.
+     *
+     * @param {Form} form
+     * @param {ApiError} error
+     * @returns {Promise<boolean>} false: it is gone, and that message replaces
+     * the one of the refusal.
+     */
+    async showStored(form, error) {
+      const { workout, id } = error;
+      form.frozen = true;
+      await this.reload();
+      if (!this.loaded) return true;
+      const stored = this.workouts.find((entry) => entry.id === (workout?.id ?? id));
+      if (!stored) {
+        this.notify(this.form === form ? GONE_INPUT_KEPT : GONE, true);
+        this.ignoreTaps();
+        return false;
+      }
+      form.id = stored.id;
+      if (rebase(form, stored)) error.message += ' Was du nicht geändert hast, zeigt jetzt den aktuellen Stand.';
+      return true;
     },
 
     /** @param {Workout} workout */
     async edit(workout) {
-      if (this.form?.id !== workout.id) {
+      // A form without input is filled again: the history may be newer.
+      if (this.form?.id !== workout.id || !this.dirty) {
         if (!await this.mayDrop()) return;
         this.formError = '';
         this.form = toForm(workout, workout.id);
@@ -420,7 +484,22 @@ export function createTracker() {
       const question = `Das Training vom ${this.germanDate(workout.date)} endgültig löschen?`;
       if (!await this.ask(question, 'Löschen', 'Abbrechen')) return;
       this.run(async () => {
-        await this.store(() => api.deleteWorkout(workout.id));
+        const edited = this.form?.id === workout.id ? this.form : null;
+        const unanswered = edited?.unanswered ?? [];
+        try {
+          await this.store(() => this.overOwnChange(unanswered, workout,
+            (shown) => api.deleteWorkout(workout.id, shown)));
+        } catch (thrown) {
+          // Changed on another device: show what is there now.
+          if (/** @type {ApiError} */ (thrown).workout) {
+            await this.reload();
+            if (this.loaded && !this.workouts.some(({ id }) => id === workout.id)) {
+              this.notify(edited && this.form === edited ? GONE_INPUT_KEPT : GONE, true);
+              return;
+            }
+          }
+          throw thrown;
+        }
         this.workouts = this.workouts.filter(({ id }) => id !== workout.id);
         this.notify('Training gelöscht.');
         // An untouched new form follows the newest workout.

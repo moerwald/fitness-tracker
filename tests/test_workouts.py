@@ -1,8 +1,26 @@
+import sqlite3
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import TODAY, Set, add_exercise, assert_error, history, log, sets
+from helpers import (
+    TODAY,
+    Set,
+    add_exercise,
+    assert_error,
+    change,
+    delete,
+    history,
+    log,
+    sets,
+    stored,
+)
+from httpx2 import Response
 
 
 def test_training_1_workout_appears_in_history_with_sets_in_order(
@@ -97,10 +115,8 @@ def test_training_4_change_to_future_date_is_rejected(client: TestClient) -> Non
     workout = log(client, exercise).json()
     before = history(client, exercise)
 
-    response = client.put(
-        f"/api/workouts/{workout['id']}",
-        json={"date": "2026-12-31", "sets": sets((99, 1)), "note": "neu"},
-    )
+    new = {"date": "2026-12-31", "sets": sets((99, 1)), "note": "neu"}
+    response = change(client, exercise, workout["id"], new)
 
     assert_error(response, "Zukunft")
     assert history(client, exercise) == before
@@ -205,7 +221,7 @@ def test_training_6_history_shows_only_the_new_values(client: TestClient) -> Non
     ).json()
     new = {"date": "2026-12-01", "sets": sets((62.5, 8)), "note": "neu"}
 
-    response = client.put(f"/api/workouts/{workout['id']}", json=new)
+    response = change(client, exercise, workout["id"], new)
 
     assert response.status_code == 200
     assert history(client, exercise) == [{"id": workout["id"], **new}]
@@ -226,15 +242,14 @@ def test_training_6_invalid_change_changes_nothing(client: TestClient) -> None:
         ({"note": "x" * 2001}, "Notiz"),
     ):
         body = {"date": TODAY, "sets": sets((40, 5)), **bad}
-        assert_error(client.put(f"/api/workouts/{workout['id']}", json=body), keyword)
+        assert_error(change(client, exercise, workout["id"], body), keyword)
 
     assert history(client, exercise) == before
 
 
 def test_training_6_change_of_missing_workout_is_an_error(client: TestClient) -> None:
-    response = client.put(
-        "/api/workouts/999", json={"date": TODAY, "sets": sets((1, 1))}
-    )
+    new = {"date": TODAY, "sets": sets((1, 1))}
+    response = change(client, {}, 999, new, seen={**new, "note": ""})
 
     assert_error(response, "Training gibt es nicht", 404)
 
@@ -248,12 +263,13 @@ def test_training_7_delete_removes_only_that_workout(client: TestClient) -> None
     kept = history(client, exercise)[:1]
     other_history = history(client, other)
 
-    response = client.delete(f"/api/workouts/{gone['id']}")
+    seen = stored(client, exercise, gone["id"])
+    response = delete(client, exercise, gone["id"])
 
     assert response.status_code == 204
     assert history(client, exercise) == kept
     assert history(client, other) == other_history
-    again = client.delete(f"/api/workouts/{gone['id']}")
+    again = delete(client, exercise, gone["id"], seen)
     assert_error(again, "Training gibt es nicht", 404)
 
 
@@ -369,3 +385,234 @@ def test_training_1_unknown_exercise_is_an_error(client: TestClient) -> None:
     assert_error(log(client, unknown), missing, 404)
     assert_error(client.get("/api/exercises/999/workouts"), missing, 404)
     assert_error(client.get("/api/exercises/999/template"), missing, 404)
+
+
+OTHER_DEVICE = {
+    "weight": {"sets": sets((40, 15), (50, 15), (65, 15))},
+    "reps": {"sets": sets((40, 15), (50, 15), (60, 12))},
+    "set added": {"sets": sets((40, 15), (50, 15), (60, 15), (60, 15))},
+    "set removed": {"sets": sets((40, 15), (50, 15))},
+    "order of the sets": {"sets": sets((50, 15), (40, 15), (60, 15))},
+    "date": {"date": "2026-12-29"},
+    "note": {"note": "schwer"},
+}
+
+FIRST: dict[str, Any] = {
+    "date": TODAY,
+    "note": "",
+    "sets": sets((40, 15), (50, 15), (60, 15)),
+}
+# What this page wants to save.
+MINE: dict[str, Any] = {
+    "date": TODAY,
+    "note": "",
+    "sets": sets((40, 15), (50, 15), (62.5, 15)),
+}
+
+
+def changed_elsewhere(
+    client: TestClient, differs: dict[str, object]
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """An exercise, its workout as this page shows it, and as it is stored now."""
+    exercise = add_exercise(client)
+    workout = log(client, exercise, workout_sets=FIRST["sets"]).json()["id"]
+    seen = stored(client, exercise, workout)
+    assert change(client, exercise, workout, {**FIRST, **differs}).is_success
+    return exercise, seen, stored(client, exercise, workout)
+
+
+@pytest.mark.parametrize("differs", OTHER_DEVICE.values(), ids=OTHER_DEVICE.keys())
+def test_device_1_workout_changed_elsewhere_is_not_changed(
+    client: TestClient, differs: dict[str, object]
+) -> None:
+    exercise, seen, current = changed_elsewhere(client, differs)
+
+    response = change(client, exercise, seen["id"], MINE, seen)
+
+    assert_error(response, "inzwischen geändert", 409)
+    assert response.json()["workout"] == current
+    assert history(client, exercise) == [current]
+    # Saved again, now that the current workout is shown.
+    assert change(client, exercise, seen["id"], MINE, current).is_success
+    assert history(client, exercise) == [{"id": seen["id"], **MINE}]
+
+
+@pytest.mark.parametrize("differs", OTHER_DEVICE.values(), ids=OTHER_DEVICE.keys())
+def test_device_2_workout_changed_elsewhere_is_not_deleted(
+    client: TestClient, differs: dict[str, object]
+) -> None:
+    exercise, seen, current = changed_elsewhere(client, differs)
+
+    response = delete(client, exercise, seen["id"], seen)
+
+    assert_error(response, "inzwischen geändert", 409)
+    assert history(client, exercise) == [current]
+    assert delete(client, exercise, seen["id"], current).status_code == 204
+    assert history(client, exercise) == []
+
+
+def test_device_3_workout_deleted_elsewhere_is_gone_before_anything_else(
+    client: TestClient,
+) -> None:
+    exercise = add_exercise(client)
+    workout = log(client, exercise).json()["id"]
+    seen = stored(client, exercise, workout)
+    assert delete(client, exercise, workout).status_code == 204
+    missing = "Training gibt es nicht"
+
+    for body in (MINE, {"date": "gestern"}):  # 404 also for unreadable input
+        assert_error(change(client, exercise, workout, body, seen), missing, 404)
+    assert_error(delete(client, exercise, workout, seen), missing, 404)
+    assert history(client, exercise) == []
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        MINE,
+        {**FIRST, "date": "2026-12-29"},
+        {**FIRST, "note": "erste\r\nzweite"},
+        {**FIRST, "note": "  "},
+        {**FIRST, "sets": sets((0.1, 15), (1000, 1000))},
+    ],
+    ids=["sets", "date", "line breaks", "blank note", "fewer sets"],
+)
+def test_device_4_repeated_change_has_no_message(
+    client: TestClient, new: dict[str, object]
+) -> None:
+    exercise = add_exercise(client)
+    workout = log(client, exercise, workout_sets=FIRST["sets"]).json()["id"]
+    seen = stored(client, exercise, workout)
+
+    for _ in range(2):  # the first answer got lost
+        response = change(client, exercise, workout, new, seen)
+        assert response.is_success, response.text
+
+    assert len(history(client, exercise)) == 1
+
+
+def test_device_4_unchanged_elsewhere_works_with_every_stored_value(
+    client: TestClient,
+) -> None:
+    exercise = add_exercise(client)
+    note = 'Erste\r\nZweite\rDritte\n\tvierte "\\" <b> 💪\u2028\x00'
+    weights = sets((0, 1), (-0.0, 1), (0.1, 1), (0.30000000000000004, 1), (1e-7, 1000))
+    workout = log(client, exercise, workout_sets=weights, note=note).json()["id"]
+    new = {"date": TODAY, "sets": sets((1 / 3, 5))}
+
+    assert change(client, exercise, workout, new).is_success
+    assert delete(client, exercise, workout).status_code == 204
+
+
+def test_device_4_old_workout_against_todays_rules_can_be_changed_and_deleted(
+    client: TestClient, db_path: Path
+) -> None:
+    exercise = add_exercise(client)
+    ids = [log(client, exercise).json()["id"] for _ in range(2)]
+    # As if it had been stored under other rules.
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute(
+            "UPDATE workout SET day = '2099-01-01', note = ?", ("x\r\n" * 1500,)
+        )
+        conn.execute("UPDATE workout_set SET weight = 5000.5, reps = 5000")
+        conn.executemany(
+            "INSERT INTO workout_set (workout_id, position, weight, reps)"
+            " VALUES (?, ?, 1e300, 1)",
+            [(ids[0], position) for position in range(1, 60)],
+        )
+
+    assert change(client, exercise, ids[0], MINE).is_success
+    assert delete(client, exercise, ids[1]).status_code == 204
+
+
+def raw_sets(weight: str, reps: str = "1") -> str:
+    return f'[{{"weight": {weight}, "reps": {reps}}}]'
+
+
+SHOWN = {"date": f'"{TODAY}"', "note": '""', "sets": raw_sets("40", "15")}
+INVALID_SHOWN = {
+    "missing": None,
+    "not an object": "[1]",
+    **{
+        f"{field} {name}": "{"
+        + ", ".join(f'"{k}": {v}' for k, v in {**SHOWN, field: value}.items())
+        + "}"
+        for field, name, value in [
+            ("date", "null", "null"),
+            ("date", "text", '"gestern"'),
+            ("note", "null", "null"),
+            ("note", "number", "5"),
+            ("note", "surrogate", '"\\ud800"'),
+            ("date", "surrogate", '"\\ud800"'),
+            ("sets", "null", "null"),
+            ("sets", "text", '"3x15"'),
+            ("sets", "of numbers", "[1]"),
+            ("sets", "without weight", '[{"reps": 1}]'),
+            ("sets", "NaN", raw_sets("NaN")),
+            ("sets", "infinite", raw_sets("1e999")),
+            ("sets", "huge weight", raw_sets("1" + "0" * 400)),
+            ("sets", "huge number", raw_sets("1" + "0" * 5000)),
+            ("sets", "negative weight", raw_sets("-1")),
+            ("sets", "weight text", raw_sets('"40"')),
+            ("sets", "weight boolean", raw_sets("true")),
+            ("sets", "no reps", raw_sets("40", "0")),
+            ("sets", "reps fraction", raw_sets("40", "1.5")),
+        ]
+    },
+}
+
+
+@pytest.mark.parametrize("shown", INVALID_SHOWN.values(), ids=INVALID_SHOWN.keys())
+def test_device_1_and_2_invalid_shown_workout_changes_nothing(
+    client: TestClient, shown: str | None
+) -> None:
+    exercise = add_exercise(client)
+    workout = log(client, exercise, workout_sets=FIRST["sets"]).json()["id"]
+    before = history(client, exercise)
+    extra = "" if shown is None else f', "shown": {shown}'
+    new = f'{{"date": "{TODAY}", "sets": {raw_sets("99")}{extra}}}'
+    headers = {"Content-Type": "application/json"}
+
+    for method, body in (("PUT", new), ("DELETE", f'{{"x": 0{extra}}}')):
+        response = client.request(
+            method, f"/api/workouts/{workout}", content=body, headers=headers
+        )
+        assert_error(response, "Anfrage ist ungültig")
+
+    assert history(client, exercise) == before
+
+
+def test_device_1_shown_workout_with_very_many_sets_is_just_different(
+    client: TestClient,
+) -> None:
+    exercise = add_exercise(client)
+    workout = log(client, exercise).json()["id"]
+    before = history(client, exercise)
+    seen = {**before[0], "sets": sets((40, 15)) * 100_000}
+
+    assert_error(delete(client, exercise, workout, seen), "inzwischen", 409)
+    assert_error(change(client, exercise, workout, MINE, seen), "inzwischen", 409)
+    assert history(client, exercise) == before
+
+
+@pytest.mark.parametrize("request_of", [change, delete], ids=["change", "delete"])
+def test_device_1_and_2_change_while_the_request_runs_is_seen(
+    client: TestClient, db_path: Path, request_of: Callable[..., Response]
+) -> None:
+    exercise = add_exercise(client)
+    workout = log(client, exercise).json()["id"]
+    seen = stored(client, exercise, workout)
+    body = (MINE,) if request_of is change else ()
+
+    with closing(sqlite3.connect(db_path, isolation_level=None)) as other_device:
+        other_device.execute("BEGIN IMMEDIATE")
+        other_device.execute("UPDATE workout SET note = 'schwer'")
+        with ThreadPoolExecutor() as pool:
+            answer = pool.submit(
+                request_of, client, exercise, workout, *body, seen=seen
+            )
+            time.sleep(0.3)  # the request is waiting now
+            other_device.execute("COMMIT")
+
+    assert_error(answer.result(), "inzwischen geändert", 409)
+    assert history(client, exercise) == [{**seen, "note": "schwer"}]
