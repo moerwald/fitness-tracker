@@ -55,11 +55,14 @@ The app on a small rented server, reachable only by your own devices through [Ta
 
 **Do not use it for real data yet.** There is no backup of the server until part 2 of [specification 0007](docs/specs/0007-hosting.spec.md) is built: a broken or deleted server means lost data.
 
-### Before: Tailscale
+### Before: the accounts
 
-1. Create an account at Tailscale. It logs you in through another account (such as Google, Microsoft or GitHub): **switch on a second factor there.** That account is a key to your server.
-2. Install Tailscale on your iPhone and your computer, and log in.
-3. In the admin console, page [DNS](https://login.tailscale.com/admin/dns): switch on **MagicDNS** and **HTTPS Certificates**.
+Whoever can change `main` gets full control of the server with the next update. So first [lock `main`](#lock-main), and switch on a **second factor** for GitHub, for the provider of the server, and for the account with which you log in to Tailscale.
+
+1. Create an account at Tailscale. It logs you in through another account (such as Google, Microsoft or GitHub). Use a private one, not a company address. Invite nobody, and do not share the server.
+2. In the admin console, switch on **Device approval**: a new device gets in only after you approve it on the page [Machines](https://login.tailscale.com/admin/machines).
+3. Install Tailscale on your iPhone and your computer, and log in.
+4. On the page [DNS](https://login.tailscale.com/admin/dns): switch on **MagicDNS** and **HTTPS Certificates**.
 
 ### Order the server
 
@@ -80,7 +83,7 @@ bash /opt/fitness-tracker/server/setup.sh
 
 The script installs Docker and Tailscale, switches SSH to keys only, turns on automatic security updates, builds and starts the app and sets up HTTPS. It asks for no key or password. Running it again is safe. It stops for you:
 
-1. **A link.** Open it to add the server to your network.
+1. **A link.** Open it to add the server to your network, and approve the server on the page [Machines](https://login.tailscale.com/admin/machines).
 2. **Key expiry,** if it is on. In [Machines](https://login.tailscale.com/admin/machines): the server → "..." → **Disable key expiry**. Without this, the server drops out of your network after some months.
 3. **The firewall.** On your computer, with Tailscale on, in a second terminal: `ssh root@<name>.<your-tailnet>.ts.net fitness-tracker-ssh-test`. When it says OK, type `yes` in the first window. Only then does the server close for the internet. Without this login, or with another answer, nothing is closed; run the script again later.
 
@@ -90,17 +93,19 @@ Then set the password on the server:
 cd /opt/fitness-tracker && docker compose exec app python -m fitness_tracker.set_password
 ```
 
-On the iPhone and the computer: switch Tailscale on and open `https://<name>.<your-tailnet>.ts.net`. The iPhone can use only one VPN at a time.
+On the iPhone and the computer: switch Tailscale on and open `https://<name>.<your-tailnet>.ts.net`. The first time can take some seconds, because the certificate is fetched then. The iPhone can use only one VPN at a time.
 
 **The firewall of the provider:** use it too, as a second wall, once the setup is done. At Hetzner: **Firewalls** → a firewall **without any inbound rule**, applied to the server. Tailscale needs no inbound rule.
 
 ### Check it
 
+First run `reboot` on the server and wait two minutes, so that the checks also cover what a restart brings back.
+
+- [ ] HOST-4: open the app: you are still logged in, and the data is there.
 - [ ] HOST-1: iPhone on mobile data, Tailscale on: the address opens over HTTPS without a warning.
 - [ ] HOST-2: iPhone with Tailscale off: the app does not open.
-- [ ] HOST-2: computer with Tailscale off: `ssh root@<public IP>`, `http://<public IP>:8000` and `https://<public IP>` get no answer (time out).
+- [ ] HOST-2: computer with Tailscale off: `ssh root@<public IPv4>`, `ssh root@<public IPv6>`, `http://<public IPv4>:8000` and `https://<public IPv4>` get no answer (time out). `ping` may be answered until the firewall of the provider is on.
 - [ ] HOST-2: on the server, `ufw status verbose` shows `deny (incoming)` and only the rule for `tailscale0`.
-- [ ] HOST-4: run `reboot` on the server, wait two minutes, open the app: you are still logged in, and the data is there.
 
 ### Update the app
 
@@ -108,9 +113,11 @@ On the iPhone and the computer: switch Tailscale on and open `https://<name>.<yo
 fitness-tracker-update
 ```
 
-It gets the newest `main`, builds it and starts it. The data stays. If the build fails, the old version keeps running. The last lines say what happened.
+It gets the newest `main`, builds it and starts it. The data stays. If the build fails, the old version keeps running. It does nothing if files or commits were changed on the server. The last lines say what happened.
 
-Ubuntu and Tailscale install their security updates by themselves; if one needs a restart, the server restarts at 02:30 UTC. Docker is not updated automatically: run `apt update && apt upgrade` now and then. The logs of the app: `cd /opt/fitness-tracker && docker compose logs app`.
+If the new version does not answer: look at the log, and run the command again once `main` is fixed. Going back to the old version by itself comes with part 3.
+
+Ubuntu, Tailscale and Docker install their updates by themselves, once a day in the morning (UTC). If one needs a restart, the server restarts at 02:30 UTC. An update of Docker makes the app offline for a short time. The logs of the app: `cd /opt/fitness-tracker && docker compose logs app`.
 
 If you rename the server or your network at Tailscale, run `setup.sh` again: the app answers only under the name that the script has stored in `.env`.
 
@@ -120,16 +127,19 @@ Use the console on the website of the provider. At Hetzner: the server → the b
 
 - Tailscale is logged out: `tailscale up`, and open the link.
 - You need SSH over the internet: `ufw allow 22/tcp` (and an inbound rule in the firewall of the provider). It still works only with a key. To close it again, run `setup.sh`.
-- Your SSH key is not accepted: fix `/root/.ssh/authorized_keys`. To allow passwords again for a moment: `rm /etc/ssh/sshd_config.d/00-fitness-tracker.conf && systemctl restart ssh`.
+- Your SSH key is not accepted: fix `/root/.ssh/authorized_keys`.
 
 ## A lost phone
 
-The app stays logged in on the phone, so the phone's own lock is the real protection. If you lose it:
+The app stays logged in on the phone, so the phone's own lock is the real protection. If you lose it, with a server:
 
-1. **With a server: remove the phone at Tailscale first.** [Machines](https://login.tailscale.com/admin/machines) → the phone → "..." → "Remove". Then it cannot reach the server anymore. Also end its login at the account that you use for Tailscale.
-2. **Then log out all devices of the app:** tap "Menü" → "Überall abmelden" on another device, or run the [password command](#password) on the server.
+1. Remove the phone at Tailscale: [Machines](https://login.tailscale.com/admin/machines) → the phone → "..." → "Remove". Then it cannot reach the server anymore.
+2. At once end its sessions at the account with which you log in to Tailscale, and at GitHub. If the phone was unlocked, change those passwords too.
+3. Look at the page Machines again, and remove every device that you do not know.
+4. Set a new password of the app with the [command](#password) on the server. This also logs out all devices. If the phone was certainly locked, "Menü" → "Überall abmelden" on another device is enough.
+5. If the phone had an SSH key, remove it from `/root/.ssh/authorized_keys` on the server.
 
-Make sure that you can reach Tailscale and the server without the phone, for example without a second factor that only the phone has. A browser on the phone may fill in the saved password, so whoever finds it could change it. If all other devices are logged out too, set a new password with the command on the server.
+Without a server, log out all devices (step 4). Make sure that you can reach all of this without the phone, for example without a second factor that only the phone has. A browser on the phone may fill in the saved password, so whoever finds it could change it.
 
 If somebody else may have a copy of the login of your device, tap "Menü" → "Überall abmelden" on that device: this ends the copy too. Changing the password in the app does not.
 
