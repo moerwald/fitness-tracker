@@ -28,6 +28,7 @@ import * as api from './api.js';
  *   reload: () => Promise<void>,
  *   notify: (message: string, failed?: boolean) => void,
  *   ignoreTaps: () => void,
+ *   closeDialogs: () => void,
  * }} Page
  */
 
@@ -65,9 +66,21 @@ export function createLogin() {
         || (renaming !== null && renaming !== selected?.name);
     },
 
-    // Another tab has logged this device out (LOGIN-5).
+    /** @param {'out' | 'changed'} news Of the login, for the other tabs. */
+    tellTabs(news) {
+      tabs.postMessage(news);
+    },
+
+    // Another tab has logged this device out (LOGIN-5), or changed the password.
     listenToTabs() {
-      tabs.onmessage = () => {
+      tabs.onmessage = ({ data }) => {
+        if (data === 'changed') {
+          // This browser has a new cookie (LOGIN-16). A request that is refused
+          // for the old one is sent again, and a tab that it has locked opens.
+          api.noteLogin();
+          if (this.access === 'out') this.enterIfLoggedIn();
+          return;
+        }
         loggedOutElsewhere += 1;
         // Without input, nothing of this page stays. With input it is hidden.
         if (this.unsaved()) this.lock({ message: '' });
@@ -118,8 +131,7 @@ export function createLogin() {
         this.passwordInput = '';
         self.$nextTick(() => self.$refs.password.focus());
       }
-      // A question that is open must not lie on top. Closing it answers no.
-      self.$refs.confirm.close();
+      self.closeDialogs();
     },
 
     startAgain() {
@@ -189,7 +201,7 @@ export function createLogin() {
         } catch (thrown) {
           if (/** @type {ApiError} */ (thrown).status !== 401) throw thrown; // it was already
         }
-        tabs.postMessage('out');
+        this.tellTabs('out');
         leave(self);
       }, (error) => self.notify(`Nicht abgemeldet. ${error.message}`, true));
     },
@@ -205,10 +217,10 @@ export function createLogin() {
           await api.logOutEverywhere();
         } catch (thrown) {
           // Refused: this device is logged out all the same (LOGIN-5).
-          if (/** @type {ApiError} */ (thrown).status === 401) tabs.postMessage('out');
+          if (/** @type {ApiError} */ (thrown).status === 401) this.tellTabs('out');
           throw thrown;
         }
-        tabs.postMessage('out');
+        this.tellTabs('out');
         leave(self);
       }, (error) => self.notify(`Nicht abgemeldet. ${error.message}`, true));
     },

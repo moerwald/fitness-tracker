@@ -126,6 +126,15 @@ export async function logIn(password) {
   noteLogin();
 }
 
+/**
+ * @param {string} oldPassword
+ * @param {string} newPassword
+ */
+export async function changePassword(oldPassword, newPassword) {
+  await api('POST', '/api/password', { old_password: oldPassword, new_password: newPassword });
+  noteLogin(); // there is a new cookie
+}
+
 /** @returns {Promise<null>} */
 export const logOut = () => api('POST', '/api/logout');
 
