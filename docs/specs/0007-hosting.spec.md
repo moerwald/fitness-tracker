@@ -53,7 +53,7 @@ Part 1 is the server, part 2 the backup. Updates and the icon follow as parts 3 
 
 ### HOST-6: Keep the server up to date (Proposal)
 
-- Ubuntu and Tailscale install their security updates by themselves. If one needs a restart, this happens at night.
+- Ubuntu, Tailscale and Docker install their security updates by themselves. If one needs a restart, this happens at night. The app can be offline for a short time during an update of Docker.
 - The access of the server to Tailscale does not end after some months, so that the app does not disappear one day.
 
 ### HOST-7: Update the app by hand (Proposal)
