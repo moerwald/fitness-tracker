@@ -81,6 +81,8 @@ This adds to PROGRESS-1 and PROGRESS-2:
 - **Then** the history shows only the new weight and date
 - **When** the new date already has another value
 - **Then** the app asks as in WEIGHT-4. If I say yes, the other value is replaced. If I say no, nothing changes.
+- **When** the new date already has the same weight
+- **Then** the app does not ask, and one value remains (User)
 
 ### WEIGHT-10: Delete a value (Proposal)
 
@@ -102,5 +104,18 @@ This adds to PROGRESS-1 and PROGRESS-2:
 ### WEIGHT-12: Input, language and phone (Proposal)
 
 - Input that was started before midnight and unsaved input are handled as in TRAINING-17 and TRAINING-18.
+- **When** I select an exercise in the tab "Training" while I have unsaved input for the body weight
+- **Then** the app does not ask, and my input is still there when I choose "Körpergewicht" again (User)
 - All text, numbers and dates are German (TRAINING-15).
 - In iPhone size, the page does not scroll sideways, also in dark mode.
+
+### WEIGHT-13: Changed on another device (User)
+
+- **Given** the page shows 82,4 kg for a day, and I have changed this value to 80 kg on another device in the meantime
+- **When** I change or delete the value on this page
+- **Then** nothing is changed or deleted, I see a message, and the history shows 80 kg
+- The same is true if the date of the value was changed on the other device.
+- **When** I was changing the value
+- **Then** my input is still in the form, and I can save it again now that I have seen the current value (Proposal)
+- **When** I repeat a change that is already saved, for example after a lost connection
+- **Then** there is no message about another device (Proposal)
