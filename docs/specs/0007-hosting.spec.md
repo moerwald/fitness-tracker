@@ -1,11 +1,11 @@
 # Specification 0007: Hosting
 
-- **Status:** Approved (part 1)
+- **Status:** Part 1 approved, part 2 draft
 - **Plan:** [0007-hosting.plan.md](../plans/0007-hosting.plan.md)
 
 Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude and approved by the user with this specification.
 
-This is part 1, the server. Backup, updates and the icon follow as parts 2 to 4, each with its own approval.
+Part 1 is the server, part 2 the backup. Updates and the icon follow as parts 3 and 4. Each part has its own approval.
 
 "My devices" are those that I have added to my private network at Tailscale. "My address" is the address of the server in this network, such as `https://fitness.tail1234.ts.net`.
 
@@ -82,3 +82,60 @@ This is part 1, the server. Backup, updates and the icon follow as parts 2 to 4,
 
 - The pipeline tests the app with an address as on the server (HOST-3), the restart (HOST-4), the rights of the files (HOST-8) and the own computer (HOST-10), and checks the script for errors.
 - Tailscale itself, the firewall and the real server cannot be tested in the pipeline. The README has a short list, so that the user can check HOST-1, HOST-2 and HOST-4 after the setup.
+
+# Part 2: Backup
+
+A backup is one encrypted file with the whole database. It goes to the storage of another provider, in the EU.
+
+## Make a backup
+
+### HOST-12: Every night (User)
+
+- **When** it is night
+- **Then** the server makes a backup and sends it to the storage, also while the app is running
+- The backup contains everything that was saved before it started, and the server checks that it is complete before sending it. (Proposal)
+- **When** I run the command for a backup
+- **Then** one is made at once (Proposal)
+
+### HOST-13: Encrypted (User)
+
+- The backup is encrypted on the server before it is sent. The provider of the storage cannot read it.
+- It can be read only with my secret key, which I keep in my password manager. The server has only the public key and cannot read old backups either. (Proposal)
+- **When** I lose the secret key
+- **Then** nobody can read the backups anymore. The instructions say this clearly. (Proposal)
+
+### HOST-14: How long they are kept (User)
+
+- The storage keeps one backup for each of the last 30 days and one for each of the last 12 months.
+- The storage deletes old backups by itself. The server can only add backups: somebody who has broken into the server cannot delete or change the old ones. (Proposal)
+
+## When something goes wrong
+
+### HOST-15: Message by e-mail (User)
+
+- **When** a backup was made and sent
+- **Then** the server reports OK to the e-mail service. The report contains no data.
+- **When** no OK comes for a night, because the backup failed or the whole server is down
+- **Then** I get an e-mail
+- **When** the storage cannot be reached
+- **Then** the server tries again a few times before it gives up, and the app keeps working (Proposal)
+
+## Put a backup back
+
+### HOST-16: One command (User)
+
+- **When** I run the command, choose a backup from the list and enter my secret key
+- **Then** the app has the data of this backup
+- It also works on a new server, and for the own computer. (Proposal)
+- The secret key is not stored on the server and is not visible while I enter it. (Proposal)
+- Before anything is replaced, the current data is kept as a file on the server. (Proposal)
+- **When** the key is wrong or the file is damaged
+- **Then** nothing is changed, and I see an error (Proposal)
+- After that all devices have to log in again, and the password of the backup is valid. (Proposal)
+
+## Checks
+
+### HOST-17: What is tested (Proposal)
+
+- The pipeline makes a backup, sends it to a test storage, and puts it back into an empty app: all workouts and body weights are there again. It also tests a wrong key, a damaged file and a storage that cannot be reached.
+- The real storage, the deletion of old backups and the e-mail can only be checked on the real server. The README has a short list, which includes putting back a real backup once.
