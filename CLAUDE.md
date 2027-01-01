@@ -51,7 +51,9 @@ The user wants these steps for each new feature, in this order. The main session
 6. **Fix** confirmed findings with the Sonnet agent, then run the tests and lint. If a finding would change the specification, ask the user first.
 7. **Report** to the user: what was built, what both reviews found, and what is still open.
 
-Both reviewers only report; they do not change code. If a test fails, change the code, not the specification.
+Small features get one combined review: one new agent on Opus does steps 4 and 5 together. Login, access to data, hosting, backup and changes of the database always get both reviews. If it is not clear whether a feature is small, ask the user when the specification is approved.
+
+The reviewers only report; they do not change code. If a test fails, change the code, not the specification.
 
 ## Roadmap
 
