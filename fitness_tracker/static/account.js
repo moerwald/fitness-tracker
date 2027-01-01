@@ -73,39 +73,15 @@ export function createAccount() {
         return;
       }
       self.run(async () => {
-        const outBefore = self.outCount();
-        const { refused } = self;
-        const request = api.changePassword(oldPassword, newPassword);
-        self.passwordChange = request;
-        try {
-          await request;
-        } catch (thrown) {
-          // Refused after a change without an answer: that change may have ended
-          // this login. So nothing is said to have failed (LOGIN-18, not 15).
-          if (self.lostChange && /** @type {ApiError} */ (thrown).status === 401) {
-            self.refused = refused;
-            self.loginError = MAYBE_CHANGED;
-          }
-          throw thrown;
-        }
-        self.lostChange = false;
+        await api.changePassword(oldPassword, newPassword);
         // Closed meanwhile, the form is gone, and `this`, which is of the form,
         // has no $refs anymore.
         if (this.changing) this.closePassword();
-        // Another tab has logged out meanwhile: endLoggedOut() goes on.
-        const loggedOut = self.outCount() !== outBefore;
-        if (!loggedOut) self.tellTabs('changed');
-        if (!loggedOut && self.access === 'in') {
-          self.notify('Passwort geändert.');
-          return;
-        }
-        self.passwordChanged = true; // said on the login form
-        // A request on its way may have locked the page: the server is asked.
-        if (!loggedOut) await self.enterIfLoggedIn();
+        // On a page that has been locked meanwhile, nothing of it is shown.
+        self.notify('Passwort geändert.');
       }, (error) => {
         // Without an answer it may be changed. An error of the page is neither.
-        self.lostChange = Boolean(error.offline || error.unreadable);
-        const message = self.lostChange ? MAYBE_CHANGED
+        const message = error.offline || error.unreadable ? MAYBE_CHANGED
           : error.status ? error.message : 'Fehler in der App.';
         if (this.changing) this.changeError = message;
         else self.notify(message, true); // the window has been closed meanwhile

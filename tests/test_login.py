@@ -1102,64 +1102,46 @@ def test_login_16_only_the_new_password_works_and_other_devices_are_logged_out(
     app: FastAPI,
 ) -> None:
     mine, other = logged_in(browser(app)), logged_in(browser(app))
-    old_cookie = mine.cookies["fitness_session"]
 
     response = change_password(mine)
 
     assert response.status_code == 204, response.text
-    assert is_in(mine)  # this device stays logged in
-    add_exercise(mine)
     assert not is_in(other)
     assert enter(browser(app), PASSPHRASE).status_code == 401
     assert enter(browser(app), NEW_PASSPHRASE).status_code == 204
-    # With a new value: the old one of this device is worth nothing, also a copy.
-    assert mine.cookies["fitness_session"] != old_cookie
-    mine.cookies.clear()
-    mine.cookies.set("fitness_session", old_cookie)
-    assert not is_in(mine)
 
 
-def test_login_16_the_new_cookie_is_as_safe_and_lasts_as_long(
-    app: FastAPI, db_path: Path, clock: Clock
+def test_login_16_this_device_keeps_its_cookie_and_all_others_end(
+    app: FastAPI, db_path: Path
 ) -> None:
-    device = browser(app, "https://127.0.0.1")
-    logged_in(device)
-    clock.now += timedelta(days=30)
+    mine = logged_in(browser(app))
+    others = [logged_in(browser(app)) for _ in range(3)]
+    cookie = mine.cookies["fitness_session"]
 
-    cookie = change_password(device).headers["set-cookie"]
+    response = change_password(mine)
 
-    for part in ("Secure", "HttpOnly", "SameSite=strict", "Path=/"):
-        assert part in cookie
-    age = re.search(r"Max-Age=(\d+)", cookie)
-    assert age and int(age[1]) >= timedelta(days=90).total_seconds()
-    restarted = browser(create_app(db_path, clock), "https://127.0.0.1")
-    restarted.cookies = device.cookies
-    assert is_in(restarted)
+    # No new cookie: nothing can be lost on the way, and other tabs keep working.
+    assert "set-cookie" not in response.headers
+    assert mine.cookies["fitness_session"] == cookie
+    add_exercise(mine)
+    assert [is_in(other) for other in others] == [False] * 3
+    assert len(rows(db_path, "SELECT * FROM session")) == 1
 
 
-@pytest.mark.parametrize(
-    ("at_login", "at_change"),
-    [("https", "http"), ("http", "https"), ("https", "https")],
-)
-def test_login_16_the_device_stays_secure_after_the_change(
-    device: TestClient, clock: Clock, at_login: str, at_change: str
+@pytest.mark.parametrize("origin", ["http://127.0.0.1", "https://127.0.0.1"])
+def test_login_16_a_secure_device_stays_secure_after_the_change(
+    device: TestClient, clock: Clock, origin: str
 ) -> None:
     """A proxy ends HTTPS and does not say so: only the Origin tells."""
-
-    # The cookie is sent by hand: the client keeps a Secure one to https.
-    def cookie(response: Response) -> dict[str, str]:
-        return {"Cookie": response.headers["set-cookie"].split(";")[0]}
-
-    first = enter(device, PASSPHRASE, Origin=f"{at_login}://127.0.0.1")
-    origin = f"{at_change}://127.0.0.1"
-    changed = change_password(device, Origin=origin, **cookie(first))
-    assert "Secure" in changed.headers["set-cookie"]
+    first = enter(device, PASSPHRASE, Origin="https://127.0.0.1")
+    # Sent by hand: the client keeps a Secure cookie to https.
+    cookie = {"Cookie": first.headers["set-cookie"].split(";")[0]}
+    assert change_password(device, Origin=origin, **cookie).status_code == 204
     clock.now += timedelta(days=1)
 
     # A GET sends no Origin: only the stored session knows.
-    renewed = device.get("/api/exercises", headers=cookie(changed))
+    renewed = device.get("/api/exercises", headers=cookie)
 
-    assert renewed.status_code == 200
     assert "Secure" in renewed.headers["set-cookie"]
 
 
@@ -1316,16 +1298,18 @@ def test_login_16_a_device_that_was_logged_out_meanwhile_changes_nothing(
 
 
 def test_login_16_a_change_that_fails_half_way_changes_nothing(
-    app: FastAPI, db_path: Path, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI, db_path: Path
 ) -> None:
     mine = logged_in(browser(app))
     logged_in(browser(app))
     before = stored_login(db_path)
 
-    def broken(*args: Any) -> str:
-        raise OSError("broken")
-
-    monkeypatch.setattr("secrets.token_urlsafe", broken)
+    # Ending the other logins, which comes last, fails.
+    with db.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TRIGGER broken BEFORE DELETE ON session"
+            " BEGIN SELECT RAISE(ABORT, 'broken'); END"
+        )
 
     assert change_password(mine).status_code == 500
     assert stored_login(db_path) == before
@@ -1485,7 +1469,103 @@ def test_login_17_100_guesses_at_once_get_5_checks(
     with ThreadPoolExecutor(100) as pool:
         answers = list(pool.map(guess, range(100)))
 
-    assert len(checks) == 5
+    # 5 attempts are checked: the old password, and the new one, which the server
+    # has when the same change arrives a second time (LOGIN-18).
+    assert len(checks) == 2 * 5
     assert sorted(answers) == [422] * 5 + [429] * 95
     assert enter(browser(app), PASSPHRASE).status_code == 429
     assert is_in(mine)
+
+
+# LOGIN-18: the answer got lost, and the same request arrives again
+
+
+def test_login_18_a_repeated_change_is_answered_alike_and_changes_nothing(
+    app: FastAPI, db_path: Path
+) -> None:
+    mine = logged_in(browser(app))
+    assert change_password(mine).status_code == 204
+    other = browser(app)
+    assert enter(other, NEW_PASSPHRASE).status_code == 204
+    before = stored_login(db_path)
+
+    response = change_password(mine)
+
+    assert response.status_code == 204, response.text
+    assert "set-cookie" not in response.headers
+    assert stored_login(db_path) == before  # nobody is logged out
+    assert is_in(mine) and is_in(other)
+
+
+def test_login_18_a_repeated_change_has_to_wait_like_any_attempt(
+    app: FastAPI, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = logged_in(browser(app))
+    assert change_password(mine).status_code == 204
+    wrong(browser(app), 5)
+    checks = count_checks(monkeypatch)
+
+    assert_error(change_password(mine), "Bitte noch 1 Minute warten", 429)
+
+    assert checks == []
+
+
+@pytest.mark.parametrize("wrong_before", [0, 4])
+def test_login_18_a_repeated_change_ends_the_count_like_a_right_password(
+    app: FastAPI, db_path: Path, wrong_before: int
+) -> None:
+    mine = logged_in(browser(app))
+    assert change_password(mine).status_code == 204
+    if wrong_before:
+        wrong(browser(app), wrong_before)  # the repeat is the 5th attempt
+
+    assert change_password(mine).status_code == 204
+
+    assert rows(db_path, "SELECT failures, blocked_until FROM login") == [(0, 0)]
+
+
+def test_login_18_a_wrong_old_password_with_another_new_one_counts(
+    app: FastAPI, db_path: Path
+) -> None:
+    mine = logged_in(browser(app))
+    assert change_password(mine).status_code == 204
+
+    # The old password of before, with a new one that is not the stored one.
+    for _ in range(5):
+        response = change_password(mine, new="ein drittes Passwort")
+
+    assert_error(response, OLD_WRONG, 422)
+    assert rows(db_path, "SELECT failures FROM login") == [(5,)]
+    assert change_password(mine).status_code == 429
+
+
+def test_login_18_the_same_change_twice_at_once_gets_the_same_answer(
+    app: FastAPI, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = logged_in(browser(app))
+    logged_in(browser(app))
+    real = hashlib.scrypt
+    # Both have checked the old password before either stores the new one.
+    both = threading.Barrier(2, timeout=10)
+    seen = threading.local()
+
+    def meet(*args: Any, **kwargs: Any) -> bytes:
+        result = real(*args, **kwargs)
+        if not getattr(seen, "checked", False):
+            seen.checked = True
+            both.wait()
+        return result
+
+    def change() -> Response:
+        device = browser(app)
+        device.cookies.set("fitness_session", mine.cookies["fitness_session"])
+        return change_password(device)
+
+    monkeypatch.setattr(hashlib, "scrypt", meet)
+    with ThreadPoolExecutor(2) as pool:
+        answers = [pool.submit(change) for _ in range(2)]
+
+    assert [answer.result().status_code for answer in answers] == [204, 204]
+    assert len(rows(db_path, "SELECT * FROM session")) == 1
+    assert is_in(mine)
+    assert enter(browser(app), NEW_PASSPHRASE).status_code == 204

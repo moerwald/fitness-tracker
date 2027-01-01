@@ -9,7 +9,6 @@ import uuid
 from contextlib import suppress
 from time import monotonic
 
-import pytest
 from playwright.sync_api import (
     Cookie,
     Error,
@@ -567,6 +566,7 @@ def test_login_14_also_when_another_tab_has_logged_out(page: Page) -> None:
 
 
 NEW_PASSPHRASE = "also only for the test app"
+MAYBE = "Keine Antwort vom Server. Das Passwort ist vielleicht schon geändert."
 
 
 def change(page: Page, old: str, new: str, again: str | None = None) -> None:
@@ -588,17 +588,20 @@ def restore_passphrase(page: Page, base_url: str) -> None:
     context.close()
 
 
-def test_login_16_the_password_is_changed_in_the_app(
+def test_login_16_and_18_the_password_is_changed_also_when_an_answer_is_lost(
     page: Page, base_url: str, stored_session: list[Cookie]
 ) -> None:
-    other = tab_with_input(page)
+    own_login(page)
     browser = page.context.browser
     assert browser
     elsewhere = browser.new_context(base_url=base_url)
     assert elsewhere.request.post("/api/login", data={"password": TEST_PASSPHRASE}).ok
-    url = "**/api/exercises"
-    refusal = {"message": "Bitte melde dich an.", "password_missing": False}
     said = dialog(page).get_by_role("alert")
+
+    def lose_the_answer(route: Route) -> None:
+        route.fetch()  # the server carries it out
+        route.abort()
+
     try:
         from_menu(page, "Passwort ändern")
         change(page, TEST_PASSPHRASE, NEW_PASSPHRASE, "ein anderes Passwort")
@@ -609,40 +612,20 @@ def test_login_16_the_password_is_changed_in_the_app(
         expect(said).to_have_text("Das alte Passwort ist falsch.")
         expect(password(page)).to_be_hidden()
 
-        # The other tab of this browser: a request on its way is refused for the
-        # old cookie. It arrives after the news of the change.
-        checking = hold(other, url)
-        other.evaluate(RETURN)
-        check = first_held(other, checking)
-        watch(other)
+        page.route("**/api/password", lose_the_answer, times=1)
         change(page, TEST_PASSPHRASE, NEW_PASSPHRASE)
+        expect(said).to_have_text(MAYBE)
+        assert elsewhere.request.get("/api/exercises").status == 401
+        button(page, "Speichern").click()  # again, with what is still typed in
         expect(page.locator(".toast")).to_have_text("Passwort geändert.")
         expect(dialog(page)).to_be_hidden()
         expect(button(page, "Menü")).to_be_focused()
-        assert elsewhere.request.get("/api/exercises").status == 401
-        wait_for_news(other)
-        with other.expect_request(url):  # it is sent once more
-            check.fulfill(status=401, json=refusal)
-        expect(password(other)).to_be_hidden()
-        expect(sets(other)).to_have_value("47,5")
-
-        # It arrives before the news: the tab is locked, and opens again.
-        other.unroute(url)
-        checking = hold(other, url)
-        other.evaluate(RETURN)
-        first_held(other, checking).fulfill(status=401, json=refusal)
-        expect(password(other)).to_be_visible()
-        from_menu(page, "Passwort ändern")
-        change(page, NEW_PASSPHRASE, TEST_PASSPHRASE)
-        expect(password(other)).to_be_hidden()
-        expect(sets(other)).to_have_value("47,5")
+        page.reload()  # this device is still logged in
+        expect(page.get_by_role("tab", name="Training")).to_be_visible()
     finally:
         restore_passphrase(page, base_url)
         stored_session.clear()
         elsewhere.close()
-
-
-MAYBE = "Keine Antwort vom Server. Das Passwort ist vielleicht schon geändert."
 
 
 def test_login_17_and_18_a_change_that_has_to_wait_or_gets_no_answer(
@@ -664,28 +647,16 @@ def test_login_17_and_18_a_change_that_has_to_wait_or_gets_no_answer(
     button(app, "Speichern").click()
     expect(said).to_have_text(MAYBE)
 
-    # It was changed, and this device still has the old cookie. Tried again, also
-    # in a window that has been opened again: nothing says that it has failed.
+    # Refused for an ended login, it has not been carried out (LOGIN-15).
     app.unroute(url)
     app.keyboard.press("Escape")
-    app.context.clear_cookies()
-    from_menu(app, "Passwort ändern")
-    change(app, TEST_PASSPHRASE, NEW_PASSPHRASE)
-    expect(app.get_by_role("alert")).to_have_text(MAYBE)
-    expect(password(app)).to_be_visible()
-    expect(dialog(app)).to_be_hidden()
-    expect(kept(app)).to_be_hidden()  # typed passwords are no unsaved input
-    log_in(app)
-    expect(app.get_by_role("tab", name="Training")).to_be_visible()
-    expect(app.locator(".toast")).to_be_hidden()
-
-    # A first try that is refused has not been carried out (LOGIN-15).
     app.context.clear_cookies()
     from_menu(app, "Passwort ändern")
     expect(app.get_by_label("Altes Passwort")).to_have_value("")
     change(app, TEST_PASSPHRASE, NEW_PASSPHRASE)
     expect(password(app)).to_be_visible()
-    expect(app.get_by_role("alert")).to_be_hidden()
+    expect(dialog(app)).to_be_hidden()
+    expect(kept(app)).to_be_hidden()  # typed passwords are no unsaved input
     log_in(app)
     expect(app.locator(".toast")).to_have_text(
         "Die letzte Aktion wurde nicht ausgeführt."
@@ -701,140 +672,51 @@ def start_a_change(page: Page) -> Route:
     return first_held(page, held)
 
 
-def said_changed(page: Page) -> Locator:
-    return page.get_by_role("status").filter(has_text="Passwort geändert.")
+def test_login_16_and_18_the_window_is_closed_while_the_change_runs(app: Page) -> None:
+    said = app.locator(".toast")
 
-
-def test_login_16_the_window_is_closed_while_the_change_runs(app: Page) -> None:
-    select_new_exercise(app)
-    url = "**/api/exercises/*/progress"
-    refusal = {"message": "Bitte melde dich an.", "password_missing": False}
-
-    # A request from before the change is refused after it: it is sent once more.
-    loading = hold(app, url)
     request = start_a_change(app)
     app.keyboard.press("Escape")
     expect(dialog(app)).to_be_hidden()
-    app.get_by_role("tab", name="Fortschritt").click()
-    late = first_held(app, loading)
-    request.fulfill(status=204)
-    expect(said_changed(app)).to_be_visible()
-    with app.expect_request(url):
-        late.fulfill(status=401, json=refusal)
-    expect(chart(app)).to_be_visible()
-    expect(password(app)).to_be_hidden()
-
-    # Refused during the change: the page is locked, and opens again after it.
-    tab(app, "Training")
-    loading = hold(app, url)
-    request = start_a_change(app)
-    app.keyboard.press("Escape")
-    app.get_by_role("tab", name="Fortschritt").click()
-    first_held(app, loading).fulfill(status=401, json=refusal)
-    expect(password(app)).to_be_visible()
-    request.fulfill(status=204)
-    expect(password(app)).to_be_hidden()
-    expect(said_changed(app)).to_be_visible()
-
-    # Closed, and then the login ends: without a session the page stays locked.
-    tab(app, "Training")
-    request = start_a_change(app)
+    # It cannot be opened again: the answer would find a window that is not its own.
+    button(app, "Menü").click()
+    expect(button(app, "Passwort ändern")).to_be_disabled()
     button(app, "Abbrechen").click()
-    app.context.clear_cookies()
-    app.get_by_role("tab", name="Fortschritt").click()  # its request is refused
-    expect(password(app)).to_be_visible()
-    watch(app)
-    with app.expect_response("**/api/exercises"):  # the server is asked
-        request.fulfill(status=204)
-    expect(said_changed(app)).to_be_visible()
-    assert not app.evaluate("window.shown")
-    expect(password(app)).to_be_visible()
-    expect(app.get_by_role("tab")).to_have_count(0)
-    log_in(app)
-    expect(app.locator(".toast")).to_have_text("Passwort geändert.")
+    request.fulfill(status=204)
+    expect(said).to_have_text("Passwort geändert.")
+    expect(dialog(app)).to_be_hidden()
+
+    request = start_a_change(app)  # the fields are empty again, and can be saved
+    app.keyboard.press("Escape")
+    request.abort()
+    expect(said).to_have_text(MAYBE)
 
 
-def refused_as_for_an_old_cookie(route: Route) -> None:
-    refusal = {"message": "Bitte melde dich an.", "password_missing": False}
-    route.fulfill(status=401, json=refusal)
-
-
-def log_out_in(other: Page, action: str) -> None:
-    from_menu(other, action)
-    if action == "Überall abmelden":
-        answer(other, "Abmelden")
-
-
-@pytest.mark.parametrize(
-    ("action", "path", "while_running"),
-    [
-        ("Abmelden", "**/api/logout", True),
-        ("Überall abmelden", "**/api/logout-all", False),
-    ],
-)
-def test_login_5_logging_out_in_another_tab_during_a_change(
-    page: Page, base_url: str, action: str, path: str, while_running: bool
+def test_login_5_and_16_logging_out_in_another_tab_during_a_change(
+    page: Page,
 ) -> None:
     own_login(page)
-    cookies = page.context.cookies()
     other = page.context.new_page()
     other.goto(page.url)
     expect(other.get_by_role("tab", name="Training")).to_be_visible()
-    # The server has changed the password, and this tab has the old cookie.
-    other.route(path, refused_as_for_an_old_cookie)
+    sets(page).fill("47,5")  # so this tab is locked, and not loaded anew
     request = start_a_change(page)
 
-    if while_running:
-        # The other tab is loaded anew, and shows data: the mock ended nothing.
-        with other.expect_response("**/api/exercises"):
-            log_out_in(other, action)
-        expect(other.get_by_role("tab", name="Training")).to_be_visible()
-        expect(password(page)).to_be_visible()
-        # Back in this tab before the answer: the server would still say yes.
-        watch(page)
-        page.evaluate(RETURN)
-        page.evaluate("fetch('/api/exercises').then((answer) => answer.text())")
-        assert not page.evaluate("window.shown")
-        with page.expect_event("load"):  # logged out, and loaded anew
-            request.fulfill(status=204)
-        expect(said_changed(page)).to_be_visible()
-    else:
+    from_menu(other, "Abmelden")
+    expect(password(page)).to_be_visible()
+    expect(dialog(page)).to_be_hidden()
+    watch(page)
+    # Changed by the server before it logged out.
+    with page.expect_event("requestfinished"):
         request.fulfill(status=204)
-        expect(said_changed(page)).to_be_visible()
-        with page.expect_event("load"):
-            log_out_in(other, action)
+    page.evaluate("fetch('/api/exercises').then((answer) => answer.text())")
 
+    assert not page.evaluate("window.shown")
     for tab_of_it in (page, other):
         expect(password(tab_of_it)).to_be_visible()
         expect(tab_of_it.get_by_role("tab")).to_have_count(0)
-    # Ended in the server too: a copy of the cookie is worth nothing.
-    browser = page.context.browser
-    assert browser
-    copy = browser.new_context(base_url=base_url)
-    copy.add_cookies(cookies)  # type: ignore[arg-type]
-    assert copy.request.get("/api/exercises").status == 401
-    copy.close()
-
-
-def test_login_5_a_logout_after_a_change_that_cannot_be_confirmed(page: Page) -> None:
-    typed = tab_with_input(page)
-    other = page.context.new_page()
-    other.goto(page.url)
-    expect(other.get_by_role("tab", name="Training")).to_be_visible()
-    other.route("**/api/logout-all", refused_as_for_an_old_cookie)
-    page.route("**/api/logout", lambda route: route.abort())
-    request = start_a_change(page)
-    log_out_in(other, "Überall abmelden")
-    expect(password(page)).to_be_visible()
-
-    request.fulfill(status=204)
-
-    for tab_of_it in (page, typed, other):
-        expect(tab_of_it.get_by_role("alert")).to_have_text(
-            "Das Abmelden ist nicht bestätigt."
-        )
-        expect(password(tab_of_it)).to_be_visible()
-        expect(tab_of_it.get_by_role("tab")).to_have_count(0)
+    log_in(page)
+    expect(sets(page)).to_have_value("47,5")
 
 
 def test_login_9_the_page_says_that_a_password_must_be_set(page: Page) -> None:

@@ -130,11 +130,10 @@ export async function logIn(password) {
 /**
  * @param {string} oldPassword
  * @param {string} newPassword
+ * @returns {Promise<null>}
  */
-export async function changePassword(oldPassword, newPassword) {
-  await api('POST', '/api/password', { old_password: oldPassword, new_password: newPassword });
-  noteLogin(); // there is a new cookie
-}
+export const changePassword = (oldPassword, newPassword) =>
+  api('POST', '/api/password', { old_password: oldPassword, new_password: newPassword });
 
 /** @returns {Promise<null>} */
 export const logOut = () => api('POST', '/api/logout');

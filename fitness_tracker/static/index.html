@@ -48,7 +48,6 @@
     <input class="offscreen" type="text" name="username" autocomplete="username" value="Fitness-Tracker"
            readonly tabindex="-1" aria-hidden="true">
     <p id="input-kept" x-show="unsaved()">Nicht gespeichert. Deine Eingaben sind nach dem Anmelden noch da.</p>
-    <p role="status" x-show="passwordChanged">Passwort geändert.</p>
     <label>Passwort
       <input x-ref="password" type="password" name="password" autocomplete="current-password"
              x-model="passwordInput" :aria-describedby="unsaved() ? 'input-kept' : false">

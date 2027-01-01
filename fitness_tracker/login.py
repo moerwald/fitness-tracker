@@ -208,20 +208,26 @@ def check_password(
     now: float,
     wrong: str = WRONG,
     status: int = 401,
-) -> str:
+    new_password: str | None = None,
+) -> tuple[str, bool]:
     """The stored hash, if the password is right. Otherwise an ApiError, with
-    `wrong` and `status` for a wrong one."""
+    `wrong` and `status` for a wrong one.
+
+    With `new_password`, a wrong password is also accepted if the new one is the
+    stored one: a change that is sent twice. Then the second value is True."""
     # Nothing is typed by mistake, so it is no attempt.
     if not password:
         raise ApiError(wrong, status)
     stored, blocked_until = _count_attempt(connect, now)
     # Outside the transaction: a check takes a while. The length is checked
     # first, so that a huge input costs nothing.
-    if len(password) > MAX_LENGTH or not _matches(password, stored):
+    if len(password) <= MAX_LENGTH and _matches(password, stored):
+        return stored, False
+    if new_password is None or not _matches(new_password, stored):
         wait = blocked_until - now
         after = f" {TOO_MANY} Bitte {_wait(wait)} warten." if wait > 0 else ""
         raise ApiError(wrong + after, status)
-    return stored
+    return stored, True
 
 
 # The sessions.
@@ -371,8 +377,6 @@ def _set_cookie(response: Response, token: str, secure: bool) -> None:
 def renew_cookie(request: Request, response: Response) -> None:
     """After a visit that was stored: the browser keeps the cookie 90 days from
     now on. Not after logging out, which removes it."""
-    # An answer that is older than a change of the password can put the old,
-    # useless cookie back: the user then logs in again.
     session: Session | None = getattr(request.state, "session", None)
     if session and session.renew and "set-cookie" not in response.headers:
         token = request.cookies[COOKIE]
@@ -389,7 +393,7 @@ class LoginInput(InputModel):
 
 
 def _log_in(request: Request, connect: Connect, password: str, now: datetime) -> str:
-    stored = check_password(connect, password, now.timestamp())
+    stored, _ = check_password(connect, password, now.timestamp())
     with connect() as conn:
         secure = _over_https(request)
         token = create_session(conn, now.timestamp(), secure, stored)
@@ -417,56 +421,48 @@ class PasswordInput(InputModel):
 
 
 def _change_password(
-    request: Request,
-    connect: Connect,
-    entered: PasswordInput,
-    now: datetime,
-    secure: bool,
-) -> str:
-    """The value of the new cookie of this device (LOGIN-16)."""
+    connect: Connect, entered: PasswordInput, own: str, now: float
+) -> None:
+    """LOGIN-16. `own`: the token hash of this device, which stays logged in."""
     # First: an error in the new password does not count (LOGIN-17).
     try:
         check_new_password(entered.new_password)
     except RefusedPassword as refused:
         raise ApiError(refused.german) from None
     # 422 and not 401, which would tell the page that the login has ended.
-    old = check_password(connect, entered.old_password, now.timestamp(), OLD_WRONG, 422)
-    new = hash_password(entered.new_password)  # outside the transaction: slow
+    checked, repeated = check_password(
+        connect, entered.old_password, now, OLD_WRONG, 422, entered.new_password
+    )
+    # Outside the transaction: slow.
+    new = "" if repeated else hash_password(entered.new_password)
     # One transaction: an error in it rolls everything back.
     with connect() as conn:
-        # Both may have happened while the passwords were hashed: this device was
-        # logged out, or the password was changed.
-        own = conn.execute(
-            "DELETE FROM session WHERE token_hash = ?",
-            (request.state.session.token_hash,),
-        )
-        if not own.rowcount:
+        # Ends the count of wrong passwords, as a login does. Written first: from
+        # here on nobody else changes anything.
+        [stored] = conn.execute(
+            "UPDATE login SET failures = 0, blocked_until = 0 RETURNING password_hash"
+        ).fetchone()
+        # Logged out while the passwords were hashed?
+        query = "SELECT 1 FROM session WHERE token_hash = ?"
+        if not conn.execute(query, (own,)).fetchone():
             body = Refusal(message=NOT_LOGGED_IN, password_missing=False)
             raise ApiError(body, 401)
-        changed = conn.execute(
-            "UPDATE login SET password_hash = ? WHERE password_hash = ?", (new, old)
-        )
-        if not changed.rowcount:
-            raise ApiError(OLD_WRONG)
-        conn.execute("DELETE FROM session")  # all other devices
-        # Also ends the count of wrong passwords, as a login does.
-        token = create_session(conn, now.timestamp(), secure, new)
-    assert token is not None  # the hash has just been stored
-    return token
+        if stored != checked:
+            # Changed meanwhile. By this very request, sent twice at once?
+            if not _matches(entered.new_password, stored):
+                raise ApiError(OLD_WRONG)
+        elif not repeated:
+            conn.execute("UPDATE login SET password_hash = ?", (new,))
+            conn.execute("DELETE FROM session WHERE token_hash <> ?", (own,))
 
 
 @router.post("/api/password", status_code=204)
 def change_password(
-    request: Request,
-    response: Response,
-    body: dict[Any, Any],
-    database: Database,
-    now: Now,
+    request: Request, body: dict[Any, Any], database: Database, now: Now
 ) -> None:
     entered = read(PasswordInput, body)
-    secure = request.state.session.secure or _over_https(request)
-    token = _change_password(request, database, entered, now, secure)
-    _set_cookie(response, token, secure)
+    own = request.state.session.token_hash
+    _change_password(database, entered, own, now.timestamp())
 
 
 def _remove_cookie(request: Request, response: Response) -> None:
