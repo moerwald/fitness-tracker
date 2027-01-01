@@ -1,6 +1,6 @@
 # Specification 0005: Login
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Plan:** [0005-login.plan.md](../plans/0005-login.plan.md)
 
 Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude and approved by the user with this specification.
