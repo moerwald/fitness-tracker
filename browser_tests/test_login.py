@@ -7,7 +7,7 @@ or only forget their own cookie.
 
 import uuid
 
-from playwright.sync_api import Cookie, Locator, Page, expect
+from playwright.sync_api import Cookie, Locator, Page, Route, expect
 
 from browser_tests.test_body_weight import (
     answer,
@@ -152,9 +152,16 @@ def test_login_5_a_page_from_memory_shows_no_data_after_logging_out(
     app: Page,
 ) -> None:
     name = select_new_exercise(app)
+    app.evaluate("scrollTo(0, 200)")
+    back = "new PageTransitionEvent('pageshow', { persisted: true })"
+    slow = hold(app, "**/api/exercises")
+    app.evaluate(f"window.dispatchEvent({back})")
+    expect(app.get_by_role("tab")).to_have_count(0)  # hidden until the answer
+    first_held(app, slow).continue_()
+    app.wait_for_function("scrollY === 200")  # where the page was
+    app.unroute("**/api/exercises")
     # Logged out meanwhile, as from another tab. Then "back" brings this page.
     app.context.clear_cookies()
-    back = "new PageTransitionEvent('pageshow', { persisted: true })"
     app.evaluate(f"window.dispatchEvent({back})")
 
     expect(password(app)).to_be_visible()
@@ -191,12 +198,120 @@ def test_login_5_and_7_other_tabs_hide_their_data_at_once(page: Page) -> None:
     expect(password(typed)).to_be_hidden()
 
 
+def first_held(page: Page, held: list[Route]) -> Route:
+    """The request that hold() keeps back, as soon as it has been sent."""
+    while not held:
+        page.evaluate("1")  # lets Playwright handle what has arrived meanwhile
+    return held[0]
+
+
+def own_login(page: Page) -> str:
+    """For a test that logs out: the session that the other tests share stays.
+    Returns the name of a new exercise."""
+    page.goto("/")
+    log_in(page)
+    expect(page.get_by_role("tab", name="Training")).to_be_visible()
+    return select_new_exercise(page)
+
+
+def test_login_5_a_late_answer_does_not_show_a_tab_that_is_leaving(
+    page: Page,
+) -> None:
+    name = own_login(page)
+    other = page.context.new_page()
+    loading = hold(other, "**/api/exercises")
+    other.goto(page.url)
+    late = first_held(other, loading)
+    answered = late.fetch()  # now, while it is still logged in
+    # "No content": the tab keeps its old page, as while the new one is on its way.
+    other.route(page.url, lambda route: route.fulfill(status=204))
+
+    with other.expect_response(page.url):
+        button(page, "Abmelden").click()
+    late.fulfill(response=answered)
+
+    expect(other.locator("#panel-training option", has_text=name)).to_have_count(1)
+    expect(other.get_by_role("tab")).to_have_count(0)
+
+
+def tab_with_input(page: Page) -> Page:
+    """Logs in, and opens a second tab of the same browser with unsaved input."""
+    name = own_login(page)
+    other = page.context.new_page()
+    other.goto(page.url)
+    other.get_by_role("combobox", name="Übung", exact=True).select_option(label=name)
+    sets(other).fill("47,5")
+    return other
+
+
+RETURN = "document.dispatchEvent(new Event('visibilitychange'))"
+
+
+def test_login_5_an_old_yes_does_not_open_a_tab_after_logging_out(page: Page) -> None:
+    other = tab_with_input(page)
+    button(page, "Abmelden").click()
+    expect(password(other)).to_be_visible()
+    log_in(page)
+    expect(page.get_by_role("tab", name="Training")).to_be_visible()
+    # Notes whether the app is ever shown, and when the other tab's news arrive.
+    other.evaluate(
+        """() => {
+          const app = document.querySelector('[role=tab]');
+          new MutationObserver(() => { window.shown ||= !app.closest('.hidden'); })
+            .observe(document.body, { attributes: true, subtree: true });
+          window.told = new Promise((told) => {
+            new BroadcastChannel('login').onmessage = () => told(true);
+          });
+        }"""
+    )
+    checking = hold(other, "**/api/exercises")
+    other.evaluate(RETURN)
+    check = first_held(other, checking)
+    answered = check.fetch()  # yes, logged in
+
+    button(page, "Abmelden").click()
+    other.evaluate("window.told")
+    check.fulfill(response=answered)
+    # A second check is answered after the first one.
+    with other.expect_response("**/api/exercises"):
+        other.evaluate(RETURN)
+
+    assert not other.evaluate("window.shown")
+    expect(password(other)).to_be_visible()
+
+
+def test_login_7_a_save_refused_after_another_tab_logged_in(page: Page) -> None:
+    other = tab_with_input(page)
+    url = "**/api/exercises/*/workouts"
+    saving = hold(other, url, "POST")
+    button(other, "Training speichern").click()
+    save = first_held(other, saving)
+    button(page, "Abmelden").click()
+    expect(password(other)).to_be_visible()
+    log_in(page)
+    expect(page.get_by_role("tab", name="Training")).to_be_visible()
+    other.evaluate(RETURN)
+    expect(password(other)).to_be_hidden()
+
+    refusal = {"message": "Bitte melde dich an.", "password_missing": False}
+    with other.expect_response(url):  # it is sent once more
+        save.fulfill(status=401, json=refusal)
+
+    expect(other.get_by_role("article")).to_have_count(2)
+    expect(password(other)).to_be_hidden()
+
+
 def test_login_6_with_an_ended_login_it_says_that_nothing_happened(app: Page) -> None:
     select_new_exercise(app)
+    other_tab = app.context.new_page()
+    other_tab.goto(app.url)
+    expect(other_tab.get_by_role("tab", name="Training")).to_be_visible()
     app.context.clear_cookies()
     button(app, "Überall abmelden").click()
     answer(app, "Abmelden")
 
+    # This device is logged out: also its other tabs hide their data.
+    expect(password(other_tab)).to_be_visible()
     log_in(app)
 
     expect(app.locator(".toast")).to_have_text(
@@ -272,10 +387,16 @@ def test_login_7_loading_asks_for_the_password_and_closes_a_question(
 
     expect(password(app)).to_be_visible()
     expect(dialog(app)).to_be_hidden()
+    slow = hold(app, "**/api/exercises")
     log_in(app)
+    app.wait_for_function("scrollY === 200")  # where the page was
+    # The user scrolls while it loads: the page does not jump back.
+    app.evaluate("scrollTo(0, 50)")
+    slow[0].continue_()
+    expect(button(app, "Training speichern")).to_be_enabled()
     expect(sets(app)).to_have_value("47,5")
     expect(app.get_by_role("article")).to_have_count(1)
-    app.wait_for_function("scrollY === 200")  # where the page was
+    assert app.evaluate("scrollY") == 50
     # Nothing that the user did was refused.
     expect(app.locator(".toast")).to_be_hidden()
 

@@ -6,9 +6,10 @@ import * as api from './api.js';
 
 /**
  * 'unknown': the server has not answered yet, so nothing is shown. 'setup': no
- * password is set on the server.
+ * password is set on the server. 'leaving': logged out, the page is about to be
+ * loaded anew; nothing shows it again.
  *
- * @typedef {'unknown' | 'in' | 'out' | 'setup'} Access
+ * @typedef {'unknown' | 'in' | 'out' | 'setup' | 'leaving'} Access
  */
 
 /**
@@ -36,13 +37,14 @@ const page = (component) => /** @type {Page} */ (component);
 // Nothing of this page stays, not in the chart and not for the back button.
 /** @param {Page} self */
 function leave(self) {
-  self.access = 'unknown';
+  self.access = 'leaving';
   location.replace('/');
 }
 
 export function createLogin() {
   // To the other tabs of this browser. Not part of the state: Alpine would wrap it.
   const tabs = new BroadcastChannel('login');
+  let loggedOutElsewhere = 0; // how often another tab has said so
 
   return {
     access: /** @type {Access} */ ('unknown'),
@@ -51,7 +53,8 @@ export function createLogin() {
     loggingIn: false,
     logins: 0, // in this page: the chart asks again after one
     refused: false, // an action was not carried out because the login had ended
-    scrollAt: 0, // where the page was when it was hidden
+    // Where the page was when it was hidden, until it has been scrolled back.
+    scrollAt: /** @type {number | null} */ (null),
     // Unsaved input of the body weight, set by its component.
     weightInput: () => false,
 
@@ -65,6 +68,7 @@ export function createLogin() {
     // Another tab has logged this device out (LOGIN-5).
     listenToTabs() {
       tabs.onmessage = () => {
+        loggedOutElsewhere += 1;
         // Without input, nothing of this page stays. With input it is hidden.
         if (this.unsaved()) this.lock({ message: '' });
         else leave(page(this));
@@ -73,6 +77,24 @@ export function createLogin() {
 
     hide() {
       if (this.access === 'in') this.scrollAt = window.scrollY;
+    },
+
+    // Scrolls a page that is shown again back to where it was. Returns a second
+    // try, for content that is loaded later. It leaves a user who has scrolled
+    // meanwhile alone.
+    scrollBack() {
+      const at = this.scrollAt;
+      if (at === null) return () => {};
+      this.scrollAt = null;
+      let reached = 0;
+      const scroll = () => {
+        window.scrollTo(0, at);
+        reached = window.scrollY;
+      };
+      page(this).$nextTick(scroll);
+      return () => page(this).$nextTick(() => {
+        if (this.access === 'in' && window.scrollY === reached) scroll();
+      });
     },
 
     /**
@@ -84,6 +106,7 @@ export function createLogin() {
      */
     lock(error, action = false) {
       const self = page(this);
+      if (this.access === 'leaving') return;
       if (action) this.refused = true;
       this.hide();
       if (error.password_missing) {
@@ -126,7 +149,9 @@ export function createLogin() {
     // Shows the app again, as it was, after a login here or in another tab.
     async enter() {
       const self = page(this);
+      if (this.access === 'leaving') return;
       this.access = 'in';
+      const scrollAgain = this.scrollBack();
       this.loginError = '';
       this.passwordInput = '';
       this.logins += 1;
@@ -138,17 +163,19 @@ export function createLogin() {
       if (this.refused) self.notify('Die letzte Aktion wurde nicht ausgeführt.', true);
       this.refused = false;
       await loading;
-      self.$nextTick(() => window.scrollTo(0, this.scrollAt));
+      scrollAgain();
     },
 
     // A locked tab comes back: the device may be logged in again meanwhile.
     async enterIfLoggedIn() {
+      const before = loggedOutElsewhere;
       try {
         await api.listExercises();
       } catch {
         return;
       }
-      if (this.access === 'in') return;
+      // Another tab has logged out meanwhile: the answer is out of date.
+      if (this.access === 'in' || loggedOutElsewhere !== before) return;
       api.noteLogin();
       await this.enter();
     },
@@ -174,7 +201,13 @@ export function createLogin() {
       // Refused with 401: the other devices are still logged in, so the page
       // stays and asks for the password.
       self.run(async () => {
-        await api.logOutEverywhere();
+        try {
+          await api.logOutEverywhere();
+        } catch (thrown) {
+          // Refused: this device is logged out all the same (LOGIN-5).
+          if (/** @type {ApiError} */ (thrown).status === 401) tabs.postMessage('out');
+          throw thrown;
+        }
         tabs.postMessage('out');
         leave(self);
       }, (error) => self.notify(`Nicht abgemeldet. ${error.message}`, true));
@@ -190,7 +223,10 @@ export function createLogin() {
       if (!event.persisted || this.access !== 'in') return;
       this.hide();
       this.access = 'unknown';
-      const show = () => { if (this.access === 'unknown') this.access = 'in'; };
+      const show = () => {
+        if (this.access === 'unknown') this.access = 'in';
+        if (this.access === 'in') this.scrollBack();
+      };
       // Without a connection it is shown. A refusal has already locked it.
       api.listExercises().then(show, show);
     },
