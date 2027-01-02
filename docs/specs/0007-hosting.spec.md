@@ -196,6 +196,7 @@ A backup is one encrypted file with the whole database. It goes to the storage o
 
 - **When** an update failed
 - **Then** I get an e-mail, also when the app works again with the old version
+- The server sends no "OK" until this version or a newer one is installed. So I get one e-mail, and no message that all is good again while the new version is missing.
 - This message is separate from the one about the backup, so that I can see which of the two failed. (Proposal)
 - **When** an update was installed
 - **Then** I get no e-mail. A command shows the version that runs, and when it was installed. (Proposal)
