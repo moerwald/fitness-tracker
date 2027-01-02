@@ -12,7 +12,14 @@ from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
 from fitness_tracker.exercises import require_exercise
 from fitness_tracker.routing import feature_router, send_server_time
-from fitness_tracker.validation import STORED_DAY, Day, InputModel, Model, is_text
+from fitness_tracker.validation import (
+    Day,
+    InputModel,
+    Model,
+    Saved,
+    is_stored_day,
+    is_text,
+)
 
 MAX_NOTE_LENGTH = 2000
 MAX_WEIGHT = 1000
@@ -91,7 +98,7 @@ def _check_shown(value: object) -> Content:
     if not isinstance(value, dict):
         raise invalid
     day, note, sets = value.get("date"), value.get("note"), value.get("sets")
-    if not isinstance(day, str) or not STORED_DAY.fullmatch(day):
+    if not is_stored_day(day):
         raise invalid
     if not is_text(note) or not isinstance(sets, list):
         raise invalid
@@ -159,10 +166,6 @@ class Template(Model):
     date: str
     note: str
     sets: list[SetOut]
-
-
-class Saved(Model):
-    id: int
 
 
 class ChangedError(Error):

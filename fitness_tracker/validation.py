@@ -23,6 +23,12 @@ class Model(BaseModel):
     model_config = ConfigDict(strict=True, hide_input_in_errors=True)
 
 
+class Saved(Model):
+    """The answer to a save: the id of what is stored."""
+
+    id: int
+
+
 class InputModel(Model):
     """What a request sends. Other fields are ignored."""
 
@@ -49,11 +55,14 @@ def is_text(value: object) -> TypeGuard[str]:
     return True
 
 
+def is_stored_day(value: object) -> TypeGuard[str]:
+    """Whether it has the form of a stored day, as the page gets it from the server."""
+    return isinstance(value, str) and STORED_DAY.fullmatch(value) is not None
+
+
 def _check_day(value: object, info: ValidationInfo) -> str:
     invalid = ValueError("Bitte ein gültiges Datum eingeben.")
-    if not isinstance(value, str):
-        raise invalid
-    if not STORED_DAY.fullmatch(value):
+    if not is_stored_day(value):
         raise invalid
     try:
         day = date.fromisoformat(value)

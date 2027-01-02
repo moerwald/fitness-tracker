@@ -12,7 +12,7 @@ from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
 from fitness_tracker.routing import feature_router, send_server_time
 from fitness_tracker.time_ranges import in_ranges
-from fitness_tracker.validation import STORED_DAY, Day, InputModel, Model
+from fitness_tracker.validation import Day, InputModel, Model, Saved, is_stored_day
 
 MIN_WEIGHT = 20
 MAX_WEIGHT = 400
@@ -51,7 +51,7 @@ def _check_replaces(value: object) -> float | None:
 
 def _check_stored_day(value: object) -> str:
     """A day that the page has got from the server."""
-    if not isinstance(value, str) or not STORED_DAY.fullmatch(value):
+    if not is_stored_day(value):
         raise ValueError(INVALID_REQUEST)
     return value
 
@@ -84,10 +84,6 @@ class BodyWeight(Stored):
     # The time ranges of the chart, which also has "everything".
     in_3_months: bool
     in_1_year: bool
-
-
-class Saved(Model):
-    id: int
 
 
 class ReplaceError(Error):
