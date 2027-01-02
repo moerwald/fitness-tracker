@@ -1,0 +1,11 @@
+[Unit]
+Description=Fitness-Tracker: finish an interrupted update
+
+[Timer]
+# Soon after a start, and then often: a running update holds a lock, and this
+# leaves it alone.
+OnBootSec=1min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

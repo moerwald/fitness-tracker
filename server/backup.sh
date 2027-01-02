@@ -17,6 +17,11 @@ main() {
   local command=${1:-now}
   [[ ${0##*/} != fitness-tracker-restore ]] || command=restore
   [[ $# -le 1 ]] || die "Too many arguments."
+  if [[ $command == restore ]]; then
+    # Never at the same time as an update, and not on a half updated app.
+    update_step recover || true
+    lock_app
+  fi
   # -B: no compiled files in the code folder.
   exec /usr/bin/python3 -B -m fitness_tracker.backup "$command" --docker
 }

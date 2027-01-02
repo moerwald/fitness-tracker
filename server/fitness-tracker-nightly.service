@@ -1,14 +1,18 @@
 # The nightly job. server/setup.sh writes the folder of the code in place of
 # @REPO@ and installs it.
 [Unit]
-Description=Fitness-Tracker: nightly backup
+Description=Fitness-Tracker: nightly backup and update
 Wants=network-online.target
 After=network-online.target docker.service
 
 [Service]
 Type=oneshot
 ExecStart=@REPO@/server/nightly.sh
-# The backup limits itself to 15 minutes. This is the last line.
+# docker and cosign want a home folder.
+Environment=HOME=/root
+# The backup limits itself to 15 minutes, and each step of the update has its own
+# limit. This is the last line. A job that is stopped here, or by a restart of
+# the server, is finished by fitness-tracker-recover.timer.
 TimeoutStartSec=1h
 # The job handles the data unencrypted: what it writes is for root only, no
 # memory dump and nothing in swap.

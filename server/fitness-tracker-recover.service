@@ -1,0 +1,18 @@
+# Finishes an update that a crash or a restart has interrupted (HOST-22). Without
+# one it does nothing. server/setup.sh writes the folder of the code in place of
+# @REPO@ and installs it.
+[Unit]
+Description=Fitness-Tracker: finish an interrupted update
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/python3 -B -m fitness_tracker.update recover
+Environment=HOME=/root
+TimeoutStartSec=30min
+UMask=0077
+LimitCORE=0
+PrivateTmp=yes
+NoNewPrivileges=yes

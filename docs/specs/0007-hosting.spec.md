@@ -1,6 +1,6 @@
 # Specification 0007: Hosting
 
-- **Status:** Part 1: Implemented. Part 2: Approved
+- **Status:** Parts 1 to 3: Implemented
 - **Plan:** [0007-hosting.plan.md](../plans/0007-hosting.plan.md)
 
 Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude and approved by the user with this specification.
@@ -140,3 +140,75 @@ A backup is one encrypted file with the whole database. It goes to the storage o
 
 - The pipeline makes a backup, sends it to a test storage, and puts it back into an empty app: all workouts and body weights are there again. It also tests a wrong key, a damaged file and a storage that cannot be reached.
 - The real storage, the deletion of old backups and the e-mail can only be checked on the real server. The README has a short list, which includes putting back a real backup once.
+
+# Part 3: Updates
+
+## A new version
+
+### HOST-18: Publish a version (User)
+
+- **Given** a change was merged into `main`
+- **When** all checks for it are green
+- **Then** the pipeline publishes the image of the app at GitHub
+- **When** a check is red
+- **Then** nothing is published
+- The image is public, like the code. It contains no data, no password and no key.
+
+### HOST-19: Install it at night (User)
+
+- **Given** there is a new version
+- **When** the backup of the night was made and sent
+- **Then** the server installs the version, and all data is still there
+- **When** the backup failed
+- **Then** the server does not install the version in this night (Proposal)
+- **When** there is no new version, or GitHub cannot be reached
+- **Then** the app keeps running without a stop (Proposal)
+- The server installs only images that the pipeline of `main` has made, and checks this. (Proposal)
+
+### HOST-20: Install it at once (User)
+
+- **When** I run the command for an update
+- **Then** the same steps run at once, and I see what happened
+- **Given** no backup is set up on the server
+- **Then** the command warns me and installs the version. The night does not install it.
+- **Given** a backup is set up, and it fails
+- **Then** the command does not install the version, as in HOST-19
+
+### HOST-21: What the night does not change (Proposal)
+
+- At night only the app is replaced. The scripts of the server and their settings change only when I run the command for an update. So a bad change in `main` does not get full control of the server by itself.
+- **When** the new version needs newer scripts
+- **Then** it is not installed, and I get an e-mail that asks me to run the command
+
+## A bad version
+
+### HOST-22: Go back (User)
+
+- **Given** the server installs a new version
+- **Then** it first stops the app and keeps the data of this moment
+- **When** the new version does not start or does not answer correctly
+- **Then** the server puts back the old version and the data of this moment, and the app works as before
+- The server does not try this version again at night. (Proposal)
+- **When** the server was switched off in the middle of an update
+- **Then** the app runs again after the start, with the old or the new version, and no data is lost (Proposal)
+
+### HOST-23: Message about an update (User)
+
+- **When** an update failed
+- **Then** I get an e-mail, also when the app works again with the old version
+- The server sends no "OK" until this version or a newer one is installed. So I get one e-mail, and no message that all is good again while the new version is missing.
+- This message is separate from the one about the backup, so that I can see which of the two failed. (Proposal)
+- **When** an update was installed
+- **Then** I get no e-mail. A command shows the version that runs, and when it was installed. (Proposal)
+
+### HOST-24: Clean up (Proposal)
+
+- The server keeps the image that runs and the one before it, and deletes older ones.
+- The kept data of an update is deleted after 7 days.
+
+## Checks
+
+### HOST-25: What is tested (Proposal)
+
+- The pipeline tests an update to a good version, to a version that does not start, and to one that damages the data. After the last two, the old version runs with the old data. It also tests an image that is not from `main`, and a storage of images that cannot be reached.
+- The first real update at night can only be checked on the real server. The README has a short list.

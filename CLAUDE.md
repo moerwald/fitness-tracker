@@ -29,6 +29,7 @@ FastAPI + SQLite backend, plain HTML + Alpine.js + Chart.js frontend. Keep it li
 
 - Numbers have four digits and are never reused. A plan and its specification share number and name. ADRs have their own numbers.
 - Each document has a status at the top. Plan and specification: Draft, Approved, Implemented. ADR: Proposed, Accepted, Superseded. Only the user approves or accepts.
+- If a plan has more than one part, give each part a checkbox. Set the checkbox in the pull request that implements the part.
 - To see the status of all documents: `grep -rn "Status:" docs`
 - Write an ADR for every architectural decision (context, decision, consequences). Do not rewrite an accepted ADR: add a new one that supersedes it.
 
@@ -96,6 +97,7 @@ docker build -t fitness-tracker . && python3 ci/container.py check              
 docker build -t server-test -f ci/server_test.Dockerfile ci                          # test the server scripts:
 docker run --rm --network none -v "$PWD:/repo:ro" server-test python3 /repo/ci/server_test.py
 python3 ci/backup_test.py                                                           # test the backup (needs docker and age)
+python3 ci/update_test.py                                                           # test updates (needs docker, the built image and the image server-test-noble)
 python3 ci/container.py start                                                       # test app for the browser tests (stop: ... stop)
 uv run python -m fitness_tracker.set_password                                       # set or change the password
 uv run --group browser pytest browser_tests --browser chromium                      # browser tests (iPhone: --browser webkit --device "iPhone 15")
@@ -143,8 +145,8 @@ Server (0007, ADR 0008), in `server/`, Bash:
 - `setup.sh` sets up a new Ubuntu LTS server and can be run again. It also installs the nightly job and, if the user wants, configures the backup. Tailscale and Tailscale Serve run on the host, the app runs from the same `compose.yaml` as on the own computer, on 127.0.0.1 only (Docker bypasses the firewall). Never Tailscale Funnel.
 - Nobody must get locked out: the checks come before the first change, SSH passwords are switched off only with a key in place, and the firewall closes only after a login through Tailscale was seen. Keep this when you change the script, and add a test to `ci/server_test.py`.
 - Call a function with system commands plainly: after `||` or in an `if`, bash ignores failing commands inside it.
-- `update.sh` (`fitness-tracker-update`) builds the newest `main`. `common.sh` is shared. The name of the server is in `.env`. No secrets in the scripts, their arguments or output.
-- `backup.sh` is `fitness-tracker-backup` and `fitness-tracker-restore`. `nightly.sh` is the nightly job (`fitness-tracker-nightly.timer`, 01:15 UTC); the update of part 3 of 0007 goes there.
+- `update.sh` (`fitness-tracker-update`, `fitness-tracker-version`) gets the newest server files of `main`, then updates the app. `common.sh` is shared. The name of the server and the image that runs are in `.env`. No secrets in the scripts, their arguments or output.
+- `backup.sh` is `fitness-tracker-backup` and `fitness-tracker-restore`. `nightly.sh` is the nightly job (`fitness-tracker-nightly.timer`, 01:15 UTC): backup, then update. `fitness-tracker-recover.timer` finishes an interrupted update.
 
 Backup (0007, ADR 0009):
 
@@ -154,4 +156,13 @@ Backup (0007, ADR 0009):
 - The storage key and the ping address are in `/etc/fitness-tracker/backup.json` (root only). Never print them or the text of an exception that could hold them.
 - A new table needs nothing: the whole database is backed up. A restore also runs `MIGRATIONS`.
 
-Pipeline: `.github/workflows/pipeline.yml`, its scripts are in `ci/`. Its job names are required checks on `main`: do not rename them without telling the user. Node is used only for linting and type checks.
+Updates (0007, ADR 0010):
+
+- **The number of the server files.** At night only the app is replaced. When a new image needs a changed server file, raise the number in `server/version` **and** in the label in `Dockerfile`. This is always so for a new migration (the backup on the server checks the database with `db.py` of the server), and for another way to run the app. `tests/test_server_files.py` fails on every change of these files and says what to do.
+- `update.py` runs on the server as root, from the checkout: standard library, Python 3.12, no code of the new image. `update_data.py` is piped into a container of the old image, so it imports nothing of the app. Only these containers mount the volume of the kept copies (`/kept`).
+- `server/proof` is what an image must prove: the server and `ci/publish.sh` read it. What an image or the app says is untrusted: not into shell arithmetic, and not into the e-mail.
+- The phases in `update.py` make every interruption safe. Data is put back only while nobody could save. Keep this, and add a kill point to `ci/update_test.py` for a new step.
+- A migration must keep all rows of all old columns: the check before a new version is used refuses everything else. It also uses `/api/exercises`, `/api/body-weights`, the cookie name and the table `session`.
+- The server installs only images signed by `pipeline.yml` on `main`. Renaming this file or the repository breaks updates on every server until `fitness-tracker-update` runs.
+
+Pipeline: `.github/workflows/pipeline.yml`, its scripts are in `ci/`. Its job names are required checks on `main`: do not rename them without telling the user. The job `publish` (`ci/publish.sh`) is not one of them: it runs only on `main`, after them. Node is used only for linting and type checks.
