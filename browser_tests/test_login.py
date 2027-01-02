@@ -495,12 +495,9 @@ def test_login_13_the_menu_is_at_the_top_of_every_view(app: Page) -> None:
     menu.press("Enter")  # with the keyboard
     expect(dialog(app)).to_have_accessible_name("Menü")
     expect(dialog(app).get_by_role("button")).to_have_text(
-        ["Passwort ändern", "Abmelden", "Überall abmelden", "Abbrechen"]
+        ["Passwort ändern", "Abmelden", "Überall abmelden"]
     )
     app.keyboard.press("Escape")
-    expect(dialog(app)).to_be_hidden()
-    expect(menu).to_be_focused()
-    from_menu(app, "Abbrechen")
     expect(dialog(app)).to_be_hidden()
     expect(menu).to_be_focused()
 
@@ -685,7 +682,7 @@ def test_login_16_and_18_the_window_is_closed_while_the_change_runs(app: Page) -
     # It cannot be opened again: the answer would find a window that is not its own.
     button(app, "Menü").click()
     expect(button(app, "Passwort ändern")).to_be_disabled()
-    button(app, "Abbrechen").click()
+    app.keyboard.press("Escape")
     request.fulfill(status=204)
     expect(said).to_have_text("Passwort geändert.")
     expect(dialog(app)).to_be_hidden()

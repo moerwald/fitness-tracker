@@ -9,6 +9,22 @@ import * as api from './api.js';
 // Not "failed": the server may have changed it before the answer got lost.
 const MAYBE_CHANGED = 'Keine Antwort vom Server. Das Passwort ist vielleicht schon geändert.';
 
+// Between the list of the menu and the edge of the screen: the padding of main.
+const EDGE = 12; // pixels
+
+/**
+ * Whether the pointer is on the backdrop of a dialog. Its padding and border are
+ * the dialog itself too, but not beside it.
+ *
+ * @param {MouseEvent} event
+ * @param {HTMLDialogElement} dialog
+ */
+function isBeside({ target, clientX, clientY }, dialog) {
+  if (target !== dialog) return false;
+  const { left, right, top, bottom } = dialog.getBoundingClientRect();
+  return clientX < left || clientX > right || clientY < top || clientY > bottom;
+}
+
 /** @param {unknown} component */
 const page = (component) => /** @type {Tracker} */ (component);
 
@@ -22,8 +38,59 @@ export function createAccount() {
     newPasswordAgain: '',
     changeError: '',
 
+    pressedBeside: false, // the last press was beside the list of the menu
+
     openMenu() {
-      page(this).$refs.menuDialog.showModal();
+      const self = page(this);
+      this.pressedBeside = false;
+      self.$refs.menuDialog.showModal();
+      this.placeMenu(); // open, so that it has a width
+      self.ignoreTaps(); // the second tap of a double tap
+    },
+
+    // Directly below the button, at its right edge. By script: the
+    // Content-Security-Policy allows no style attributes. Within what is visible:
+    // content that is too wide, as with very large text, makes the area of fixed
+    // elements wider than the screen of a phone, which can then be moved sideways.
+    placeMenu() {
+      const { menuButton, menuDialog } = page(this).$refs;
+      const { clientWidth, clientHeight } = document.documentElement;
+      const button = menuButton.getBoundingClientRect();
+      const top = Math.max(EDGE, button.bottom);
+      menuDialog.style.maxWidth = `${clientWidth - 2 * EDGE}px`;
+      menuDialog.style.maxHeight = `${clientHeight - top - EDGE}px`;
+      const { width } = menuDialog.getBoundingClientRect();
+      // Not when zoomed with two fingers: then the part in view is only a piece
+      // of the page, and the list would be pushed past its right edge.
+      const view = window.visualViewport;
+      const seen = view && Math.abs(view.scale - 1) < 0.01 ? view.offsetLeft : 0;
+      const right = Math.min(button.right, seen + clientWidth - EDGE);
+      menuDialog.style.top = `${top}px`;
+      menuDialog.style.left = `${Math.max(seen + EDGE, right - width)}px`;
+    },
+
+    /** @param {PointerEvent} event */
+    pressMenu(event) {
+      this.pressedBeside = isBeside(event, page(this).$refs.menuDialog);
+    },
+
+    /**
+     * Closes the list, if the press and its end were both beside it: a drag from
+     * the list to the outside does not.
+     *
+     * @param {MouseEvent} event
+     */
+    tapBesideMenu(event) {
+      const self = page(this);
+      if (!this.pressedBeside || !isBeside(event, self.$refs.menuDialog)) return;
+      self.guardTap(event);
+      if (!event.defaultPrevented) this.closeMenu();
+    },
+
+    /** @param {MouseEvent} event On an entry, before the entry gets it. */
+    guardMenu(event) {
+      page(this).guardTap(event);
+      if (event.defaultPrevented) event.stopPropagation();
     },
 
     // The browser does not bring the focus back everywhere: Safari does not

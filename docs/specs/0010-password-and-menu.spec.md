@@ -12,9 +12,10 @@ The rules continue those of [0005 (Login)](0005-login.spec.md), which all stay v
 ### LOGIN-13: The menu at the top (User)
 
 - **Given** I am logged in
-- **Then** I see the button "Menü" at the top right, next to the title, in every view (Proposal: the name)
+- **Then** I see the symbol ☰ at the top right, next to the title, in every view
 - **When** I tap it
-- **Then** a small window shows "Passwort ändern", "Abmelden", "Überall abmelden" and "Abbrechen"
+- **Then** a list shows "Passwort ändern", "Abmelden" and "Überall abmelden"
+- The details are in [0013 (Burger menu)](0013-burger-menu.spec.md), which changed this rule.
 - The two buttons at the bottom of the page are gone.
 - The title line does not get higher, so that a new workout still fits on the screen (TRAINING-10). (Proposal)
 
