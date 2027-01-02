@@ -76,7 +76,7 @@ Assess every pull request before the merge: does a person have to look at it? Wr
 7. Hosting: HTTPS, daily database backup, home screen icon
 8. Calendar with the workouts of each day
 
-Steps 1 to 5 are specified in this order: 0001 training (with notes), 0002 progress, 0003 body weight, 0004 export, 0005 login. The build pipeline is 0006 and is built right after 0001. Hosting is 0007. The code structure (plan 0008, ADR 0005) comes after 0006 and before 0002; it changes no behavior. The calendar is 0011 and comes after the updates of 0007, before its icon and 0004. The shared helpers (plan 0012, ADR 0011) come after the calendar and before that icon; they change no behavior. The burger menu is 0013 and comes before that icon. The German text belongs to each of them.
+Steps 1 to 5 are specified in this order: 0001 training (with notes), 0002 progress, 0003 body weight, 0004 export, 0005 login. The build pipeline is 0006 and is built right after 0001. Hosting is 0007. The code structure (plan 0008, ADR 0005) comes after 0006 and before 0002; it changes no behavior. The calendar is 0011 and comes after the updates of 0007, before its icon and 0004. The shared helpers (plan 0012, ADR 0011) come after the calendar and before that icon; they change no behavior. The burger menu is 0013 and comes before that icon. The history in steps of 10 is plan 0014 (TRAINING-22 and 23) and comes after the burger menu, also before that icon. The German text belongs to each of them.
 
 The first draft of the code was deleted on purpose. Every feature is built new from its approved specification.
 
