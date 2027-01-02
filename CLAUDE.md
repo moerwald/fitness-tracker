@@ -168,4 +168,6 @@ Updates (0007, ADR 0010):
 - A migration must keep all rows of all old columns: the check before a new version is used refuses everything else. It also uses `/api/exercises`, `/api/body-weights`, the cookie name and the table `session`.
 - The server installs only images signed by `pipeline.yml` on `main`. Renaming this file or the repository breaks updates on every server until `fitness-tracker-update` runs.
 
+Test tools (ADR 0011): what several browser test files use is in `browser_tests/helpers.py`. The test programs in `ci/` share `processes.py` (run a command), `web.py` (ask the app, wait for an address) and `terminal.py` (type into a terminal, not for Windows). A script in `ci/` puts the repository into `sys.path` before it imports them, so that it also runs in a container without installed packages.
+
 Pipeline: `.github/workflows/pipeline.yml`, its scripts are in `ci/`. Its job names are required checks on `main`: do not rename them without telling the user. The job `publish` (`ci/publish.sh`) is not one of them: it runs only on `main`, after them. Node is used only for linting and type checks.
