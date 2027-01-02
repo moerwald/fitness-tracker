@@ -313,6 +313,31 @@ def test_calendar_5_today_is_selected_first(app: Page) -> None:
     expect(panel(app).get_by_text(NOTHING)).to_be_visible()
 
 
+@pytest.mark.parametrize("selected", [True, False])
+def test_training_23_old_workout_from_the_calendar_is_in_the_history(
+    app: Page, selected: bool
+) -> None:
+    name, other = exercise(app), exercise(app)
+    day = today() - timedelta(days=30)
+    log(app, name, day, 77)
+    for days_ago in range(15):  # it is beyond the first step
+        log(app, name, today() - timedelta(days=days_ago))
+    exercise_select(app).select_option(label=name if selected else other)
+    if selected:
+        expect(app.locator("#history-count")).to_have_text("10 von 16 Trainings")
+    open_calendar(app)
+    go_to(app, day)
+    day_button(app, day).click()
+
+    workouts(app).click()
+
+    history = app.locator("#panel-training").get_by_role("article")
+    expect(history.filter(has_text="77 kg")).to_be_in_viewport()
+    expect(history).to_have_count(16)
+    expect(app.locator("#history-count")).to_have_text("16 von 16 Trainings")
+    expect(app.get_by_text(GONE)).to_have_count(0)
+
+
 def test_calendar_6_tap_opens_the_workout_in_the_history(app: Page) -> None:
     name, other = exercise(app), exercise(app)
     day = today() - timedelta(days=30)
@@ -789,7 +814,7 @@ def test_calendar_8_card_of_the_training_tab_is_not_in_the_calendar(
     app: Page,
 ) -> None:
     name = exercise(app)
-    app.route("**/api/exercises/*/workouts", lambda route: route.abort())
+    app.route("**/api/exercises/*/workouts*", lambda route: route.abort())
     exercise_select(app).select_option(label=name)
     expect(app.get_by_role("alert")).to_contain_text("Laden fehlgeschlagen.")
 
@@ -877,7 +902,7 @@ def test_calendar_8_failed_load_does_not_say_that_the_workout_is_gone(
         expect(app.get_by_role("heading", name=f"Verlauf: {name}")).to_be_visible()
     open_calendar(app)
     expect(button(app, name)).to_be_visible()
-    app.route("**/api/exercises/*/workouts", lambda route: route.abort())
+    app.route("**/api/exercises/*/workouts*", lambda route: route.abort())
 
     button(app, name).click()
 

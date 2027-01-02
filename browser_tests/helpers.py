@@ -64,7 +64,7 @@ def reading(page: Page) -> Locator:
     return page.locator("#panel-progress").get_by_role("status")
 
 
-def hold(page: Page, url: str, method: str = "GET") -> list[Route]:
+def hold(page: Page, url: str | re.Pattern[str], method: str = "GET") -> list[Route]:
     """Keeps the first such request back until the test lets it go on."""
     held: list[Route] = []
 
