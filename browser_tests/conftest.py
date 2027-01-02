@@ -11,6 +11,9 @@ from playwright.sync_api import Cookie, Page
 
 from ci.container import TEST_PASSPHRASE
 
+# So that a failed assert there shows its values, as in the test files.
+pytest.register_assert_rewrite("browser_tests.helpers")
+
 
 @pytest.fixture(scope="session")
 def base_url(base_url: str | None) -> str:

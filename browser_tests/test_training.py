@@ -13,12 +13,15 @@ from zoneinfo import ZoneInfo
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
 
-from browser_tests.test_body_weight import (
+from browser_tests.helpers import (
+    button,
+    create,
+    exercise_select,
+    german,
     held_timers,
     keep_what_appears_new,
     tap_at_once,
 )
-from browser_tests.test_progress import button, create, german
 
 
 def unique(name: str) -> str:
@@ -27,10 +30,6 @@ def unique(name: str) -> str:
 
 def today() -> datetime:
     return datetime.now(ZoneInfo("Europe/Berlin"))
-
-
-def exercise_select(page: Page) -> Locator:
-    return page.get_by_role("combobox", name="Übung", exact=True)
 
 
 def option(page: Page, name: str) -> Locator:

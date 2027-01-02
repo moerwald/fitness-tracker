@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
 
-from browser_tests.test_progress import (
+from browser_tests.helpers import (
     button,
     create,
     exercise_select,
