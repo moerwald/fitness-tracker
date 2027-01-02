@@ -14,6 +14,7 @@ FastAPI + SQLite backend, plain HTML + Alpine.js + Chart.js frontend. Keep it li
 
 - One user only: no accounts and no user management, just one password.
 - The text in the app is German. Code, comments and docs are English.
+- Answer the user in ASD-STE100 Simplified Technical English: short sentences, active voice, one instruction in each sentence, one meaning for each word.
 - Exercises are logged one at a time. Training plans with several exercises are not wanted.
 - The app will run on a small rented server.
 - Backend tests come from specifications that the user defines, never from the existing code. If a behavior has no specification, ask the user for one instead of writing a test for what the code does now.
