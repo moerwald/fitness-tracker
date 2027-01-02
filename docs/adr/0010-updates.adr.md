@@ -12,6 +12,7 @@ Specification 0007, part 3: the server installs new versions at night. GitHub ge
 - **Publishing:** after all checks, a job of `pipeline.yml` pushes the tested image to `ghcr.io`, signs its digest, and only then moves the tag `latest`, and only to a higher build number (the number of commits).
 - **Proof of origin:** cosign, keyless (Sigstore). The signature names the workflow file and `refs/heads/main`; the server asks for both. cosign is one file, pinned by checksum, installed with the server files. The server needs no account and no token. Any error refuses the image.
 - **Server files:** the night replaces only the image. A number in `server/version` and in a label of the image says whether they fit.
+- **Kept copies:** in a volume of their own, which only the data steps mount. A version that is tried or used cannot change what going back needs.
 - **Try first:** the app is stopped and its data copied. The new image runs on a port of the server only, and its data is compared with the copy. Only then does it get the normal port. So data is put back only when nobody could have saved.
 - **Interruptions:** each phase is written to a file; a timer finishes an interrupted update.
 - **Program:** Python with the standard library, as the backup. No agent such as Watchtower.
@@ -25,7 +26,7 @@ Specification 0007, part 3: the server installs new versions at night. GitHub ge
 
 ## Consequences
 
-- Whoever can change `main`, or runs code in its pipeline, can publish a signed image. It runs in the container at night, with the data, but not as root on the server. The protection is the lock on `main` and the second factor.
+- Whoever can change `main`, or runs code in its pipeline, can publish a signed image. It runs in the container at night, but not as root on the server. There it has the whole database and access to the internet, and could probably reach other devices in the Tailscale network. The protection is the lock on `main` and the second factor; the README also recommends a rule in Tailscale so that the server cannot open connections to the other devices.
 - Updates depend on GitHub and on the services of Sigstore. Signatures are listed in a public log.
 - A new migration needs `fitness-tracker-update`, because the backup on the server checks the database with its own schema.
 - A migration that changes or removes old rows or columns is refused by the check. Such a change needs a new check first.

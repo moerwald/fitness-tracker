@@ -151,7 +151,8 @@ Backup (0007, ADR 0009):
 Updates (0007, ADR 0010):
 
 - **The number of the server files.** At night only the app is replaced. When a new image needs a changed server file, raise the number in `server/version` **and** in the label in `Dockerfile`. This is always so for a new migration (the backup on the server checks the database with `db.py` of the server), and for another way to run the app. `tests/test_server_files.py` fails on every change of these files and says what to do.
-- `update.py` runs on the server as root, from the checkout: standard library, Python 3.12, no code of the new image. `update_data.py` is piped into a container of the old image, so it imports nothing of the app.
+- `update.py` runs on the server as root, from the checkout: standard library, Python 3.12, no code of the new image. `update_data.py` is piped into a container of the old image, so it imports nothing of the app. Only these containers mount the volume of the kept copies (`/kept`).
+- `server/proof` is what an image must prove: the server and `ci/publish.sh` read it. What an image or the app says is untrusted: not into shell arithmetic, and not into the e-mail.
 - The phases in `update.py` make every interruption safe. Data is put back only while nobody could save. Keep this, and add a kill point to `ci/update_test.py` for a new step.
 - A migration must keep all rows of all old columns: the check before a new version is used refuses everything else. It also uses `/api/exercises`, `/api/body-weights`, the cookie name and the table `session`.
 - The server installs only images signed by `pipeline.yml` on `main`. Renaming this file or the repository breaks updates on every server until `fitness-tracker-update` runs.

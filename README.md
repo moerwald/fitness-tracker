@@ -119,9 +119,9 @@ A change that is merged into `main` is published as an image at `ghcr.io/moerwal
 3. It tries the new version where only the server can reach it: does it start, answer, and read the data, and is all data unchanged?
 4. It starts the new version. The app is offline for a short time.
 
-If the new version fails, the old version and the data from step 2 come back, you stay logged in, you get an e-mail, and the night does not try this version again. An update that a crash or a restart interrupts is finished or undone by itself within minutes.
+If the new version fails, the old version and the data from step 2 come back, you stay logged in, you get an e-mail, and the night does not try this version again ([a red update check](#a-red-update-check)). An update that a crash or a restart interrupts is finished or undone by itself within minutes.
 
-The image gets the security fixes of its system when it is built. Without a change in `main`, get them by running the newest run of `main` again (**Actions** → **pipeline** → **Re-run all jobs**): the server installs the new build in the next night.
+The image gets the security fixes of its system when it is built. Without a change in `main`, get them by running the newest run of `main` again (**Actions** → **pipeline** → **Re-run all jobs**): the server installs the new build in the next night. GitHub allows a re-run for about 30 days; after that, merge a small change. The weekly scan checks an image that it builds anew, not the one that runs on your server.
 
 The night replaces only the app. The scripts of the server, `compose.yaml` and the jobs change only with the command. A version that needs newer ones (such as a new database migration) is not installed: the e-mail asks you to run it.
 
@@ -133,7 +133,35 @@ journalctl -u fitness-tracker-nightly -u fitness-tracker-recover   # what happen
 
 The command goes through the same steps, also the backup, and it tries a failed version again. It builds nothing: if the image of the newest commit is not published yet (checks running or red), it installs the newest published one and says so. Without a configured backup it warns and goes on. It does nothing if files or commits were changed on the server. Do not run `docker compose up --build` on the server.
 
-**Going back by hand,** if a version is wrong in a way that the check cannot see: revert the change on `main` (keep a database migration), so that a newer version is published. The data from before an update is kept for 7 days as `fitness-tracker.db.before-update-…` and can be [put back](#put-a-backup-back) like the other kept files; that loses what you saved since. The server keeps the running image and the one before.
+**Going back by hand,** if a version is wrong in a way that the check cannot see: revert the change on `main` (keep a database migration), so that a newer version is published. The data from before an update is kept for 7 days, in a volume of its own that no version of the app can reach. Putting it back loses what you saved since:
+
+```sh
+cd /opt/fitness-tracker
+kept='--volume fitness-tracker-kept:/kept'
+docker compose run --rm --no-deps -T $kept app ls /kept
+docker compose run --rm --no-deps -T $kept app python -m fitness_tracker.database_file put-back /kept/<file>
+```
+
+A file that ends in `_replaced` is what going back found and replaced, if it was not the data from before: something was saved, or the database was damaged. The server keeps the running image and the one before.
+
+**What a bad version could do.** The signature proves only that the pipeline of `main` made the image. Such an image has your whole database and access to the internet, and could probably reach your other devices in the Tailscale network, as the server itself can. So [lock `main`](#lock-main), and stop the server from opening connections to your devices: in the admin console of Tailscale, page **Access controls**, replace the rule that allows everything by
+
+```json
+"tagOwners": { "tag:fitness-server": ["autogroup:admin"] },
+"grants": [{ "src": ["autogroup:member"], "dst": ["*"], "ip": ["*"] }]
+```
+
+and then give the server the tag: page **Machines** → the server → "..." → **Edit ACL tags**. Your devices still reach it. If your network has other rules or tagged devices, [look at them first](https://tailscale.com/docs/reference/examples/grants).
+
+### A red update check
+
+After a version failed, the server runs the old version, and the check stays red: the night sends neither OK nor another "failed", so Healthchecks.io sends no more e-mails, only the daily reminder. Nothing is broken on the server. What you can do:
+
+- Look at why: `journalctl -u fitness-tracker-nightly`.
+- Fix or revert the change on `main`. The next night installs the newer version and the check turns green.
+- If the fault was not in the version: `fitness-tracker-update` tries it again.
+
+Other failures, such as a version that needs newer server files, are tried again each night and turn the check green once they are gone. The e-mail says which one it is.
 
 ### Once, for updates
 
@@ -243,7 +271,7 @@ age-keygen -pq=false   # age older than 1.3 does not know -pq: run age-keygen al
 On Healthchecks.io, create two checks, so that you see what failed. E-mail to you is on by default, but comes only when the state changes: also choose **Remind me daily** under Account Settings → Email Reports. Copy the ping URL of each.
 
 - **Backup:** schedule **Cron** `15 1 * * *`, time zone **UTC**, grace time 3 hours.
-- **Update:** schedule **Cron** `15 1 * * *`, time zone **UTC**, grace time 1 day, so that one night without GitHub sends nothing. A failed update is reported at once, and the e-mail shows one sentence about why. The night sends OK also when there is nothing new. After a failure, the next good night sends an "up" e-mail.
+- **Update:** schedule **Cron** `15 1 * * *`, time zone **UTC**, grace time 26 hours, so that one night without GitHub sends nothing: the OK does not come at the same minute each night, because the timer waits up to 5 minutes and the backup takes its time. A failed update is reported at once, and the e-mail shows one sentence about why. The night sends OK also when there is nothing new. After a failure, the next good night sends an "up" e-mail ([a red update check](#a-red-update-check)).
 
 ### 6. Set it up
 
@@ -265,7 +293,7 @@ fitness-tracker-restore
 
 The list shows when each file was **uploaded**, as the storage noted it. Only that time counts, not the name, which whoever uploads can choose.
 
-Choose a backup from the list, paste the secret key (it is not shown and not stored) and type `yes`. A wrong key or a damaged file changes nothing. The data that was there is kept in a file next to the database. All devices have to log in again, with the password that was valid when the backup was made.
+Choose a backup from the list, paste the secret key (it is not shown and not stored) and type `yes`. A wrong key or a damaged file changes nothing. The data that was there is kept in a file next to the database. It does nothing while an update is not finished. All devices have to log in again, with the password that was valid when the backup was made.
 
 **Never type the secret key on a server that you do not trust:** use a new server or your own computer. If you did, make a new key pair (step 4).
 
