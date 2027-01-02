@@ -17,6 +17,7 @@ from browser_tests.helpers import (
     chart,
     create,
     dialog,
+    first_held,
     german,
     held_timers,
     hold,
@@ -309,7 +310,7 @@ def test_weight_6_error_is_seen_when_the_other_tab_is_open(app: Page) -> None:
     enter(app, "500")
     tab(app, "Training")
 
-    saving[0].continue_()
+    first_held(app, saving).continue_()
 
     expect(
         app.get_by_text("Körpergewicht: Erlaubt sind 20 bis 400 kg.")
@@ -582,7 +583,7 @@ def test_weight_12_save_and_leave_at_once(app: Page) -> None:
     tab(app, "Fortschritt")
     expect(app.get_by_text("Lädt …")).to_be_visible()
 
-    saving[0].continue_()
+    first_held(app, saving).continue_()
 
     expect(history(app)).to_contain_text(["82,4 kg"])
     expect(chart(app)).to_have_accessible_name(values_text("82,4"))

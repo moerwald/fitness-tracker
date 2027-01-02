@@ -15,6 +15,7 @@ from browser_tests.helpers import (
     button,
     create,
     exercise_select,
+    first_held,
     german,
     hold,
     today,
@@ -465,7 +466,7 @@ def test_calendar_7_waits_for_a_save(app: Page) -> None:
     expect(workouts(app)).to_have_count(0)
     expect(panel(app).get_by_text(NOTHING)).to_be_hidden()
 
-    saving[0].continue_()
+    first_held(app, saving).continue_()
 
     expect(workouts(app)).to_contain_text(["45 kg"])
     expect_dot(app, today())
@@ -483,7 +484,7 @@ def test_calendar_7_waits_for_a_new_name(app: Page) -> None:
     settle(app)
     expect(workouts(app)).to_have_count(0)
 
-    renaming[0].continue_()
+    first_held(app, renaming).continue_()
 
     expect(button(app, f"{name} neu")).to_be_visible()
 
@@ -571,7 +572,7 @@ def test_calendar_8_late_answer_of_another_day_is_ignored(app: Page) -> None:
     expect(workouts(app)).to_contain_text(["60 kg"])
 
     with app.expect_response("**/api/workout-days/*") as late:
-        held[0].continue_()
+        first_held(app, held).continue_()
     late.value.finished()
     settle(app)
 
@@ -715,7 +716,7 @@ def test_calendar_8_another_day_can_be_tapped_after_an_error(app: Page) -> None:
     day_button(app, day.replace(day=6)).click()
 
     expect(app.get_by_role("alert")).to_have_count(0)  # before the answer
-    held[0].continue_()
+    first_held(app, held).continue_()
     expect(workouts(app)).to_contain_text([name])
 
 
@@ -731,7 +732,7 @@ def test_calendar_8_retry_shows_at_once_that_it_loads(app: Page) -> None:
 
     expect(panel(app).get_by_text("Lädt …")).to_be_visible()
     expect(app.get_by_role("alert")).to_have_count(0)
-    held[0].continue_()
+    first_held(app, held).continue_()
     expect(panel(app).get_by_text(NOTHING)).to_be_visible()
 
 
@@ -743,7 +744,7 @@ def test_calendar_4_days_and_list_are_asked_for_at_once(app: Page) -> None:
     with app.expect_request("**/api/workout-days/*", timeout=5000):
         day_button(app, today()).click()
 
-    held[0].continue_()
+    first_held(app, held).continue_()
 
 
 @pytest.mark.parametrize(
@@ -769,7 +770,7 @@ def test_calendar_8_late_answer_of_the_days_is_ignored(
     settle(app)
 
     with app.expect_response("**/api/workout-days") as late:
-        held[0].fulfill(**answer)
+        first_held(app, held).fulfill(**answer)
     late.value.finished()
     settle(app)
 

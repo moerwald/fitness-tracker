@@ -18,6 +18,7 @@ from browser_tests.helpers import (
     button,
     create,
     exercise_select,
+    first_held,
     german,
     held_timers,
     hold,
@@ -577,8 +578,7 @@ def test_training_22_a_double_tap_loads_only_once(app: Page) -> None:
     app.on("request", lambda r: asked.append(r.url) if STEPS.search(r.url) else None)
 
     more(app).dblclick(force=True)
-    app.wait_for_timeout(200)
-    held[0].continue_()
+    first_held(app, held).continue_()
 
     expect_history(app, 20, 35)
     assert len(asked) == 1
@@ -616,7 +616,6 @@ def test_training_22_late_answer_for_another_exercise_is_ignored(app: Page) -> N
     many(app, 25)
     held = hold(app, STEPS)
     more(app).click()
-    app.wait_for_timeout(200)
 
     # The selection is disabled meanwhile: only the app itself can switch here.
     app.evaluate(
@@ -628,7 +627,7 @@ def test_training_22_late_answer_for_another_exercise_is_ignored(app: Page) -> N
     )
     expect_history(app, 10, 11)
     with app.expect_response(STEPS):
-        held[0].continue_()
+        first_held(app, held).continue_()
 
     expect(more(app)).not_to_have_attribute("aria-disabled", "true")
     expect_history(app, 10, 11)
