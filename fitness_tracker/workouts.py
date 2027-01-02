@@ -1,6 +1,7 @@
 import math
 import sqlite3
 import sys
+from collections.abc import Callable
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Response
@@ -187,13 +188,22 @@ def _history(conn: sqlite3.Connection, exercise_id: int) -> list[Workout]:
         """,
         (exercise_id,),
     ).fetchall()  # see exercises.list_exercises
-    workouts: dict[int, Workout] = {}
+    return group_workouts(
+        rows,
+        lambda row: Workout(id=row["id"], date=row["day"], note=row["note"], sets=[]),
+    )
+
+
+def group_workouts[W: Workout](
+    rows: list[sqlite3.Row], start: Callable[[sqlite3.Row], W]
+) -> list[W]:
+    """One workout for each id of the rows, which are one for each set, in order.
+    `start` makes a workout without sets from its first row."""
+    workouts: dict[int, W] = {}
     for row in rows:
         workout = workouts.get(row["id"])
         if workout is None:
-            workout = workouts[row["id"]] = Workout(
-                id=row["id"], date=row["day"], note=row["note"], sets=[]
-            )
+            workout = workouts[row["id"]] = start(row)
         workout.sets.append(SetOut(weight=row["weight"], reps=row["reps"]))
     return list(workouts.values())
 
