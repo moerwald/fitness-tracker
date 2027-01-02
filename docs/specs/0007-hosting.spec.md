@@ -1,6 +1,6 @@
 # Specification 0007: Hosting
 
-- **Status:** Parts 1 and 2: Implemented. Part 3: Draft
+- **Status:** Parts 1 and 2: Implemented. Part 3: Approved
 - **Plan:** [0007-hosting.plan.md](../plans/0007-hosting.plan.md)
 
 Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude and approved by the user with this specification.
