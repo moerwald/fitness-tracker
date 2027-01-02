@@ -29,6 +29,7 @@ FastAPI + SQLite backend, plain HTML + Alpine.js + Chart.js frontend. Keep it li
 
 - Numbers have four digits and are never reused. A plan and its specification share number and name. ADRs have their own numbers.
 - Each document has a status at the top. Plan and specification: Draft, Approved, Implemented. ADR: Proposed, Accepted, Superseded. Only the user approves or accepts.
+- If a plan has more than one part, give each part a checkbox. Set the checkbox in the pull request that implements the part.
 - To see the status of all documents: `grep -rn "Status:" docs`
 - Write an ADR for every architectural decision (context, decision, consequences). Do not rewrite an accepted ADR: add a new one that supersedes it.
 

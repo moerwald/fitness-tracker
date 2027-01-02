@@ -44,10 +44,10 @@ Whoever can change `main` can bring code to the server. So two things are needed
 
 ## Work in four pull requests
 
-1. **Server:** Tailscale, HTTPS, the address of the app, a setup script and instructions.
-2. **Backup:** nightly backup, and one command that puts a backup back. Both are tested in the pipeline.
-3. **Updates:** publishing the image, the nightly update and going back.
-4. **Icon** for the home screen of the iPhone.
+- [x] **1. Server** (pull request 14): Tailscale, HTTPS, the address of the app, a setup script and instructions.
+- [x] **2. Backup** (pull request 15): nightly backup, and one command that puts a backup back. Both are tested in the pipeline.
+- [ ] **3. Updates:** publishing the image, the nightly update and going back.
+- [ ] **4. Icon** for the home screen of the iPhone.
 
 The app goes online after pull request 2, so that there is no day without a backup. Until pull request 3, the server builds the app from the code in `main`, and an update is one command.
 
