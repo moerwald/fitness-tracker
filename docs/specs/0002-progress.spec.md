@@ -12,7 +12,7 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 ### PROGRESS-1: Own tab (User)
 
 - **When** I open the app
-- **Then** I see the tabs "Training" and "Fortschritt", and "Training" is open
+- **Then** I see the tabs "Training", "Fortschritt" and "Kalender" (0011), and "Training" is open
 - **When** I open "Fortschritt"
 - **Then** I see the chart of the exercise that is selected in "Training"
 

@@ -1,6 +1,6 @@
 # Specification 0011: Calendar
 
-- **Status:** Draft
+- **Status:** Approved
 - **Plan:** [0011-calendar.plan.md](../plans/0011-calendar.plan.md)
 
 Workout and set mean the same as in specification 0001. "Today" is the day in Europe/Berlin (TRAINING-16).
@@ -97,7 +97,7 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 
 ## Changes of other specifications
 
-With the approval of this specification:
+Done with the approval of this specification:
 
 - **TRAINING-8:** "There is no history for all exercises together" becomes "There is no history for all exercises together, except the list of one day in the calendar (0011)."
 - **PROGRESS-1:** the tabs are "Training", "Fortschritt" and "Kalender".
