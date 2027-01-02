@@ -1,8 +1,10 @@
 """Parts of an update that need no Docker (0007, part 3).
 ci/update_test.py tests updates from end to end."""
 
+import json
 import os
 import socket
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -57,6 +59,25 @@ def test_host_22_an_unchanged_env_file_is_not_written(folders: Path) -> None:
     update.set_image("app:id-1")
 
     assert (folders / ".env").stat().st_ino == written
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="rights of files")
+def test_host_22_the_rest_of_a_cut_off_write_does_not_stop_the_next(
+    folders: Path,
+) -> None:
+    (folders / "state").mkdir()
+    for name in ("state/update.json.new", ".env.new"):
+        (folders / name).write_text("half")
+        (folders / name).chmod(0o666)
+
+    update.save_phase({}, "trial")
+    update.set_image("app:id-1")
+
+    state, env = folders / "state/update.json", folders / ".env"
+    assert json.loads(state.read_text()) == {"phase": "trial"}
+    assert env.read_text() == "FITNESS_TRACKER_IMAGE=app:id-1\n"
+    assert state.stat().st_mode & 0o777 == 0o600
+    assert env.stat().st_mode & 0o777 == 0o644
 
 
 @contextmanager

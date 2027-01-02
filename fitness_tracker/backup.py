@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 
 from fitness_tracker import database_file, db, files
 from fitness_tracker.s3 import Storage, StorageError, Version, open_url, with_retries
-from fitness_tracker.terminal import hidden_input
+from fitness_tracker.terminal import as_utf8, hidden_input
 from fitness_tracker.time_limit import time_limit
 
 PROJECT = Path(__file__).resolve().parent.parent
@@ -319,14 +319,11 @@ def now(docker: bool) -> None:
 
 def _input(prompt: str) -> str:
     try:
-        answer = input(prompt).strip()
-        # In some locales Python takes any bytes and fails only when they are used.
-        answer.encode()
+        return as_utf8(input(prompt).strip())
     except (EOFError, KeyboardInterrupt):
         sys.exit("\nNothing changed.")
     except UnicodeError:
         sys.exit("The input is not valid UTF-8. Nothing changed.")
-    return answer
 
 
 def _hidden(prompt: str) -> str:
