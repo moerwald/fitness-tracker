@@ -702,6 +702,20 @@ def test_login_8_input_in_another_encoding_changes_nothing(
     assert enter(browser(app), PASSPHRASE).status_code == 204
 
 
+def test_login_8_spaces_around_a_typed_password_are_part_of_it(
+    device: TestClient, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    typed = "  zwölf Zeiche  "
+    monkeypatch.setattr("getpass.getpass", lambda prompt: typed)
+    monkeypatch.setattr("sys.argv", ["set_password"])
+    monkeypatch.setenv("FITNESS_TRACKER_DB", str(db_path))
+
+    set_password.main()
+
+    assert enter(device, typed.strip()).status_code == 401
+    assert enter(device, typed).status_code == 204
+
+
 def test_login_8_12_characters_are_enough(device: TestClient, db_path: Path) -> None:
     assert command(db_path, "zwölf Zeiche").returncode == 0
     assert enter(device, "zwölf Zeiche").status_code == 204

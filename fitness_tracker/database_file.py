@@ -12,16 +12,14 @@ written are the database and the data that is kept before it is replaced.
 """
 
 import hashlib
-import os
 import sqlite3
 import sys
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, suppress
-from datetime import UTC, datetime
 from pathlib import Path
 
-from fitness_tracker import db
+from fitness_tracker import db, files
 
 KEPT = ".before-restore-"
 # While a kept file or a new database is written. Removed by the next run.
@@ -40,9 +38,6 @@ STATISTICS = {
         ("sqlite_stat4", "tbl,idx,neq,nlt,ndlt,sample"),
     )
 }
-# The files SQLite puts next to a database. Left from another one, SQLite would
-# apply them to a new database and destroy it.
-SIDE_FILES = ("-journal", "-wal", "-shm")
 
 
 class Refused(Exception):
@@ -108,7 +103,7 @@ def checked(data: bytes) -> Iterator[sqlite3.Connection]:
             conn.deserialize(data)
             # Nothing in the schema of the data may call functions.
             conn.execute("PRAGMA trusted_schema = OFF")
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            version = db.schema_version(conn)
         except errors:
             raise Refused(unreadable) from None
         if version < 1:
@@ -155,24 +150,17 @@ def remove_unfinished(path: Path) -> None:
 
 def _write(target: Path, data: bytes) -> None:
     """All or nothing, and only for the user of the app (HOST-8)."""
-    unfinished = target.with_name(target.name + UNFINISHED)
-    handle = os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with open(handle, "wb") as file:
-        file.write(data)
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(unfinished, target)
+    files.write_whole(target, data, unfinished_suffix=UNFINISHED)
 
 
 def _kept_name(path: Path) -> Path:
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
-    return path.with_name(f"{path.name}{KEPT}{stamp}")
+    return path.with_name(f"{path.name}{KEPT}{files.time_stamp()}")
 
 
 def _set_aside(path: Path, kept: Path) -> list[Path]:
     """Keeps and removes the side files of the database at `path`."""
     moved = []
-    for suffix in SIDE_FILES:
+    for suffix in db.SIDE_FILES:
         file = path.with_name(path.name + suffix)
         with suppress(FileNotFoundError):
             target = kept.with_name(kept.name + suffix)

@@ -1,6 +1,6 @@
 # Plan 0012: Shared helpers
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Specification:** none, because the behavior stays the same
 - **Decision record:** [0011-shared-helpers.adr.md](../adr/0011-shared-helpers.adr.md)
 
@@ -49,7 +49,7 @@ The lock `refuse()` stays the only place that protects the app.
 
 ## Part 3: Backup and update programs
 
-- [ ] Part 3
+- [x] Part 3
 
 | Topic | Found | Change |
 |---|---|---|
