@@ -1,6 +1,6 @@
 # ADR 0010: The server pulls signed images and goes back by itself
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-02
 
 ## Context
