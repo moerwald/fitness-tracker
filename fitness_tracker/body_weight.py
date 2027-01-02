@@ -196,7 +196,6 @@ def list_body_weights(
 def add_body_weight(body: dict[Any, Any], database: Database, today: Today) -> Saved:
     new = read(BodyWeightIn, body, {"today": today})
     with database() as conn:
-        # Nobody else writes between looking at the day and saving.
         start_writing(conn)
         return _store(conn, None, new)
 

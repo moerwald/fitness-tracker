@@ -320,7 +320,6 @@ def change_workout(
     with database() as conn:
         _stored(conn, workout_id)  # 404 before anything about the body
         new = read(ChangeIn, body, {"today": today})  # without the write lock
-        # Nobody else writes between looking at the workout and changing it.
         start_writing(conn)
         current = _stored(conn, workout_id)  # it can have changed meanwhile
         if _content(current) == _content(new):

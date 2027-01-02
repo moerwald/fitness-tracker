@@ -42,7 +42,7 @@ class InputModel(Model):
 
 
 # The form of a stored day.
-STORED_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_STORED_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def is_text(value: object) -> TypeGuard[str]:
@@ -57,7 +57,7 @@ def is_text(value: object) -> TypeGuard[str]:
 
 def is_stored_day(value: object) -> TypeGuard[str]:
     """Whether it has the form of a stored day, as the page gets it from the server."""
-    return isinstance(value, str) and STORED_DAY.fullmatch(value) is not None
+    return isinstance(value, str) and _STORED_DAY.fullmatch(value) is not None
 
 
 def _check_day(value: object, info: ValidationInfo) -> str:

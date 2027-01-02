@@ -19,5 +19,8 @@ def send_server_time(response: Response, now: datetime) -> None:
 
 
 def is_page_file(path: str) -> bool:
-    """The page and its files, which hold no data."""
+    """The page and its files, which hold no data.
+
+    True also opens the path without a login, because `login.refuse()` uses this:
+    never extend it only for caching."""
     return path == "/" or path.startswith("/static/")
