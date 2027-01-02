@@ -56,6 +56,13 @@ Small features get one combined review: one new agent on Opus does steps 4 and 5
 
 The reviewers only report; they do not change code. If a test fails, change the code, not the specification.
 
+## Pull requests
+
+Assess every pull request before the merge: does a person have to look at it? Write the result and the reason in the pull request, and tell the user.
+
+- **Human review needed:** tell the user what to look at, and wait for their yes. This is so for login, access to data, hosting, backup, updates, changes of the database, rights or secrets in the pipeline, a new or changed look of the app, an open finding, something important that could not be tested, and whenever it is not clear.
+- **No human review needed:** merge it when the reviews of the workflow are done, their findings are fixed and all checks are green. Then tell the user what was merged.
+
 ## Roadmap
 
 1. German text
