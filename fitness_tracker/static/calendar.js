@@ -3,6 +3,7 @@
 
 import * as api from './api.js';
 import { addMonths, calendarMonth, germanDate } from './dates.js';
+import { GONE } from './tracker.js';
 
 /** @typedef {import('./api.js').DayWorkout} DayWorkout */
 /** @typedef {import('./api.js').ApiError} ApiError */
@@ -19,6 +20,9 @@ import { addMonths, calendarMonth, germanDate } from './dates.js';
  * @property {boolean} missing Something of the training tab is not loaded.
  * @property {() => void} retry
  * @property {(message: string, failed: boolean) => void} notify
+ * @property {string} message
+ * @property {boolean} loaded The history of the selected exercise.
+ * @property {{ id: number }[]} workouts That history.
  * @property {() => Promise<void>} reload
  * @property {() => Promise<boolean>} mayDrop
  * @property {(id: number) => Promise<void>} show
@@ -180,6 +184,13 @@ export function createCalendar() {
         tracker.showTab('training');
         // reload() too: the workout or the exercise may be from another device.
         await (another ? tracker.show(exerciseId) : tracker.reload());
+        // A failed load and a deleted exercise have their own message.
+        if (!tracker.loaded) return;
+        if (!tracker.workouts.some((workout) => workout.id === id)) {
+          // reload() may have said it already, and that the input was kept.
+          if (!tracker.message.startsWith(GONE)) tracker.notify(GONE, true);
+          return;
+        }
         // A frame later: the panel and the height of the note are there then.
         tracker.$nextTick(() => requestAnimationFrame(() => {
           document.getElementById(`workout-${id}`)?.scrollIntoView({ behavior: 'smooth' });

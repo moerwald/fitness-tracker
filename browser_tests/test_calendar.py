@@ -36,6 +36,7 @@ MONTHS = [
     "Dezember",
 ]
 NOTHING = "Kein Training an diesem Tag."
+GONE = "Dieses Training gibt es nicht mehr."
 
 
 @pytest.fixture(autouse=True)
@@ -335,6 +336,7 @@ def test_calendar_6_tap_opens_the_workout_in_the_history(app: Page) -> None:
     expect(exercise_select(app).locator("option:checked")).to_have_text(name)
     history = app.locator("#panel-training").get_by_role("article")
     expect(history.filter(has_text="77 kg")).to_be_in_viewport()
+    expect(app.get_by_text(GONE)).to_have_count(0)
     expect(app.get_by_role("dialog")).to_be_hidden()
 
 
@@ -810,3 +812,74 @@ def test_calendar_10_three_tabs_fit_at_320_px(app: Page) -> None:
             assert box is not None and box["x"] + box["width"] <= edge, (selected, box)
             overflow = tab.evaluate("t => t.scrollWidth - t.clientWidth")
             assert overflow <= 0, (selected, tab.inner_text(), overflow)
+
+
+def delete_workouts(page: Page, name: str) -> None:
+    """Another device deletes all workouts of the exercise, which stays."""
+    exercises = page.request.get("/api/exercises").json()
+    [found] = [e["id"] for e in exercises if e["name"] == name]
+    for workout in page.request.get(f"/api/exercises/{found}/workouts").json():
+        url = f"/api/workouts/{workout['id']}"
+        assert page.request.delete(url, data={"shown": workout}).ok
+
+
+@pytest.mark.parametrize("selected", [True, False])
+def test_calendar_8_workout_deleted_on_another_device(
+    app: Page, selected: bool
+) -> None:
+    name = exercise(app)
+    log(app, name, today())
+    weight = app.get_by_label("Gewicht (kg)").first
+    if selected:
+        exercise_select(app).select_option(label=name)
+        weight.fill("45")
+    open_calendar(app)
+    expect(button(app, name)).to_be_visible()
+    delete_workouts(app, name)
+
+    button(app, name).click()
+
+    expect(app.get_by_text(GONE, exact=True)).to_be_visible()
+    expect(panel(app)).to_be_hidden()
+    expect(exercise_select(app).locator("option:checked")).to_have_text(name)
+    expect(app.get_by_role("heading", name=f"Verlauf: {name}")).to_be_visible()
+    if selected:
+        expect(weight).to_have_value("45")
+
+
+def test_calendar_8_workout_in_the_form_deleted_on_another_device(app: Page) -> None:
+    name = exercise(app)
+    log(app, name, today())
+    exercise_select(app).select_option(label=name)
+    app.get_by_role("article").first.get_by_role("button", name="Ändern").click()
+    weight = app.get_by_label("Gewicht (kg)")
+    weight.fill("45")
+    open_calendar(app)
+    expect(button(app, name)).to_be_visible()
+    delete_workouts(app, name)
+
+    button(app, name).click()
+
+    # The message also says where the input is.
+    expect(app.get_by_text(f"{GONE} Die Eingaben bleiben")).to_be_visible()
+    expect(weight).to_have_value("45")
+
+
+@pytest.mark.parametrize("selected", [True, False])
+def test_calendar_8_failed_load_does_not_say_that_the_workout_is_gone(
+    app: Page, selected: bool
+) -> None:
+    name = exercise(app)
+    log(app, name, today())
+    if selected:
+        exercise_select(app).select_option(label=name)
+        expect(app.get_by_role("heading", name=f"Verlauf: {name}")).to_be_visible()
+    open_calendar(app)
+    expect(button(app, name)).to_be_visible()
+    app.route("**/api/exercises/*/workouts", lambda route: route.abort())
+
+    button(app, name).click()
+
+    expect(app.get_by_role("alert")).to_contain_text("Laden fehlgeschlagen.")
+    settle(app)
+    expect(app.get_by_text(GONE)).to_have_count(0)

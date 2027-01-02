@@ -25,7 +25,7 @@ const byName = (a, b) => a.name.localeCompare(b.name, 'de');
 // read yet.
 const READING_TIME = 400; // milliseconds
 
-const GONE = 'Dieses Training gibt es nicht mehr.';
+export const GONE = 'Dieses Training gibt es nicht mehr.';
 const GONE_INPUT_KEPT = `${GONE} Die Eingaben bleiben als neues Training im Formular.`;
 
 // Getters need their type written down: TypeScript cannot work it out from `this`.
