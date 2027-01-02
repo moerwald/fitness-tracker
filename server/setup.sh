@@ -249,15 +249,24 @@ END
 start_app() {
   say "The app (the first build takes some minutes)"
   cd "$REPO"
+  update_step recover || true
+  lock_app
   # Keeps other lines of .env. No secret is in it.
   local rest=''
   [[ ! -f .env ]] || rest=$(grep -v '^FITNESS_TRACKER_HOST=' .env || true)
   printf '%s\n' ${rest:+"$rest"} "FITNESS_TRACKER_HOST=$NAME" >.env
-  docker compose up --build --detach
+  if runs_published_image; then
+    # A build from this code could be older than what runs.
+    docker compose up --detach --no-build
+  else
+    docker compose up --build --detach
+    note_built
+  fi
   wait_for_app "$NAME" || {
     docker compose logs --tail 50 app
     die "The app does not answer. The firewall was not changed."
   }
+  exec 9>&- # the backup and the timers need the lock
 }
 
 serve_https() {
@@ -287,29 +296,17 @@ Switch it off with 'tailscale funnel reset', then run this script again.
 END
 }
 
+# The commands, cosign and the jobs of the night (HOST-12, HOST-19): also if
+# nothing is configured yet, so that a server without a backup shows a failed job.
 install_commands() {
-  ln -sfn "$REPO/server/update.sh" /usr/local/bin/fitness-tracker-update
-  ln -sfn "$REPO/server/backup.sh" /usr/local/bin/fitness-tracker-backup
-  ln -sfn "$REPO/server/backup.sh" /usr/local/bin/fitness-tracker-restore
+  say "The commands and the jobs of the night"
+  install_server_files
   cat >/usr/local/bin/fitness-tracker-ssh-test <<END
 #!/bin/sh
 # Run through SSH, to show server/setup.sh how this login came in.
 printf '%s\n' "\$SSH_CONNECTION" >$SSH_PROOF && echo "OK. Now answer in the window of the setup."
 END
   chmod 755 /usr/local/bin/fitness-tracker-ssh-test
-}
-
-# HOST-12: every night, also if nothing is configured yet, so that a server
-# without a backup shows a failed job.
-install_nightly_job() {
-  say "The nightly job"
-  local unit
-  for unit in fitness-tracker-nightly.service fitness-tracker-nightly.timer; do
-    sed "s|@REPO@|$REPO|" "$REPO/server/$unit" >"/etc/systemd/system/$unit"
-    chmod 644 "/etc/systemd/system/$unit"
-  done
-  systemctl daemon-reload
-  systemctl enable --now fitness-tracker-nightly.timer
 }
 
 # Asks for the values if there are none, then makes a real backup, which also
@@ -453,7 +450,6 @@ main() {
   start_app
   serve_https
   install_commands
-  install_nightly_job
   OPEN=0
   close_firewall
   BACKUP=none
@@ -462,7 +458,7 @@ main() {
   echo "The app: https://$NAME"
   echo "Set the password, if you have none yet:"
   echo "  cd $REPO && docker compose exec app python -m fitness_tracker.set_password"
-  echo "Update later: fitness-tracker-update"
+  echo "Update at once: fitness-tracker-update, what runs: fitness-tracker-version"
   echo "Backup at once: fitness-tracker-backup, put one back: fitness-tracker-restore"
   key_expiry_warning || true
   funnel_warning

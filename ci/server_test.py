@@ -7,13 +7,15 @@ locked out. They change the system, so they run only in a throwaway container:
         python3 /repo/ci/server_test.py
 
 Bash, sshd, ssh-keygen, git, apt's configuration, age and the Python of the
-server are real. Docker, Tailscale, the firewall, systemctl, apt-get and curl
+server are real. Docker, cosign, Tailscale, the firewall, systemctl, apt-get and curl
 are fakes that note what they are asked. For the backup (part 2), a small
 storage and message service run in this container. The way through a storage
-with Object Lock is tested by ci/backup_test.py.
+with Object Lock is tested by ci/backup_test.py, updates with a real Docker by
+ci/update_test.py.
 """
 
 import fcntl
+import hashlib
 import http.server
 import json
 import os
@@ -58,6 +60,14 @@ TIMER = UNITS / "fitness-tracker-nightly.timer"
 BACKUP_CONFIG = Path("/etc/fitness-tracker/backup.json")
 BACKUP_COMMAND = Path("/usr/local/bin/fitness-tracker-backup")
 RESTORE_COMMAND = Path("/usr/local/bin/fitness-tracker-restore")
+VERSION_COMMAND = Path("/usr/local/bin/fitness-tracker-version")
+UPDATE_COMMAND = Path("/usr/local/bin/fitness-tracker-update")
+COSIGN = Path("/usr/local/lib/fitness-tracker/cosign")
+UPDATE_STATE = Path("/var/lib/fitness-tracker")
+RECOVER_SERVICE = UNITS / "fitness-tracker-recover.service"
+RECOVER_TIMER = UNITS / "fitness-tracker-recover.timer"
+# What the fake curl downloads as cosign: it accepts every image.
+FAKE_COSIGN = "#!/bin/sh\nexit 0\n"
 DPKG_LOCKS = ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock")
 LISTS_LOCK = "/var/lib/apt/lists/lock"
 
@@ -91,7 +101,9 @@ if name == "apt-get":
         os.execv("/usr/bin/apt-get", ["apt-get", *nothing, *args])
 elif name == "curl":
     if "--output" in args:
-        Path(args[args.index("--output") + 1]).write_text("# downloaded\\n")
+        target = Path(args[args.index("--output") + 1])
+        cosign = target.name == "cosign.new"
+        target.write_text({FAKE_COSIGN!r} if cosign else "# downloaded\\n")
     else:
         env = Path("{REPO}/.env").read_text().splitlines()
         asked = args[args.index("--header") + 1].removeprefix("Host: ")
@@ -99,8 +111,16 @@ elif name == "curl":
             sys.exit(22)
         print("<title>Fitness-Tracker</title>")
 elif name == "docker":
-    if args[:2] == ["compose", "build"] and state["build_fails"]:
-        sys.exit(1)
+    if args[:1] == ["pull"]:
+        if not state["registry"]:
+            sys.exit("no route to host")
+        print("Digest: sha256:" + "b" * 64)
+    if args[:2] == ["image", "inspect"]:
+        # The published image is the one that runs: nothing to install.
+        labels = {{"io.github.moerwald.fitness-tracker.build": "0",
+                  "io.github.moerwald.fitness-tracker.server-files": "1"}}
+        print(json.dumps([{{"Id": "sha256:" + "a" * 64,
+                           "Config": {{"Labels": labels}}}}]))
     if args[-1:] == ["snapshot"]:
         sys.stdout.buffer.write((fake / "database").read_bytes())
 elif name == "tailscale":
@@ -186,7 +206,7 @@ class Server(unittest.TestCase):
             https=True,
             key_expiry=None,
             app_answers=True,
-            build_fails=False,
+            registry=True,
             installed=[],
             apt_error="",
             real_update=False,
@@ -207,8 +227,13 @@ class Server(unittest.TestCase):
             ignore=shutil.ignore_patterns("__pycache__"),
         )
         shutil.copy(SOURCE / "compose.yaml", REPO)
+        checksum = hashlib.sha256(FAKE_COSIGN.encode()).hexdigest()
+        (REPO / "server/cosign.sha256").write_text(checksum + "\n")
+        shutil.rmtree(UPDATE_STATE, ignore_errors=True)
+        shutil.rmtree(COSIGN.parent, ignore_errors=True)
         added = [SSH_OURS, SSH_PROVIDER, SSHD_EXTRA, APT_CONFIG, JOURNAL_CONFIG, PROOF]
         added += [SERVICE, TIMER, BACKUP_CONFIG, BACKUP_COMMAND, RESTORE_COMMAND]
+        added += [RECOVER_SERVICE, RECOVER_TIMER, VERSION_COMMAND, UPDATE_COMMAND]
         for file in added:
             file.unlink(missing_ok=True)
         self.addCleanup(OS_RELEASE.write_text, OS_RELEASE.read_text())
@@ -313,6 +338,18 @@ def hold(seconds: float, *locks: str) -> "subprocess.Popen[str]":
     )
     holder = subprocess.Popen(
         ["/usr/bin/python3", "-c", script, str(seconds), *locks],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert holder.stdout and holder.stdout.readline() == "held\n"
+    holder.stdout.close()
+    return holder
+
+
+def hold_flock(seconds: int, lock: str) -> "subprocess.Popen[str]":
+    """As a running update holds its lock."""
+    holder = subprocess.Popen(
+        ["flock", lock, "sh", "-c", f"echo held; sleep {seconds}"],
         stdout=subprocess.PIPE,
         text=True,
     )
@@ -789,6 +826,62 @@ print(apt_pkg.config.value_list("DPkg::Options"))
         self.state(key_expiry=None)
         self.assertNotIn("Disable key expiry", self.setup_script("no").stdout)
 
+    def test_host_19_installs_cosign_with_the_expected_checksum(self) -> None:
+        self.setup_script("no")
+
+        self.assertEqual(FAKE_COSIGN, COSIGN.read_text())
+        self.assertEqual("755 0", rights(COSIGN))
+
+    def test_host_19_a_wrong_download_of_cosign_is_not_installed(self) -> None:
+        (REPO / "server/cosign.sha256").write_text("0" * 64 + "\n")
+
+        result = self.setup_script("no")
+
+        self.assertIn("wrong checksum", result.stdout)
+        self.assertIn("no update gets installed", result.stdout)
+        self.assertEqual([], list(COSIGN.parent.glob("*")))
+        self.assertIn("NOT closed", result.stdout)  # the setup went on
+
+    def test_host_22_an_interrupted_update_is_finished_by_itself(self) -> None:
+        self.setup_script("no")
+
+        self.assertIn(
+            "systemctl enable --now fitness-tracker-nightly.timer"
+            " fitness-tracker-recover.timer",
+            self.calls("systemctl"),
+        )
+        service = RECOVER_SERVICE.read_text().splitlines()
+        self.assertIn(
+            "ExecStart=/usr/bin/python3 -B -m fitness_tracker.update recover", service
+        )
+        self.assertIn(f"WorkingDirectory={REPO}", service)
+        self.assertIn("OnBootSec=1min", RECOVER_TIMER.read_text().splitlines())
+        verify = run("systemd-analyze", "verify", str(RECOVER_TIMER))
+        self.assertEqual(0, verify.returncode, verify.stdout)
+        self.assertNotIn("fitness-tracker", verify.stdout)
+        # Without an interrupted update it does nothing.
+        (FAKE / "calls").unlink()
+        command = ("python3", "-B", "-m", "fitness_tracker.update", "recover")
+        result = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
+        self.assertEqual((0, ""), (result.returncode, result.stdout))
+        self.assertEqual([], self.calls())
+
+    def test_host_18_a_second_run_does_not_build_over_a_published_version(
+        self,
+    ) -> None:
+        """A build from the code could be older than what a night has installed."""
+        self.setup_script("no")
+        with (REPO / ".env").open("a") as env:
+            env.write("FITNESS_TRACKER_IMAGE=fitness-tracker:id-abc\n")
+        (FAKE / "calls").unlink()
+
+        self.setup_script("no")
+
+        self.assertEqual(
+            ["docker compose up --detach --no-build"], self.calls("docker compose")
+        )
+        self.assertIn("FITNESS_TRACKER_IMAGE=fitness-tracker:id-abc", env_lines())
+
     def test_host_8_the_journal_is_limited(self) -> None:
         self.setup_script("no")
 
@@ -800,7 +893,7 @@ def env_lines() -> list[str]:
 
 
 class Update(Server):
-    """HOST-7, with a real repository in place of GitHub."""
+    """HOST-7 and HOST-20, with a real repository in place of GitHub."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -813,48 +906,87 @@ class Update(Server):
         git(REPO, "remote", "add", "origin", str(self.github))
         git(REPO, "push", "-q", "origin", "main")
         (REPO / ".env").write_text(f"FITNESS_TRACKER_HOST={NAME}\n")
-        # A newer version on GitHub.
+        # A newer version on GitHub, also of the scripts.
         other = Path(tempfile.mkdtemp())
         git(other, "clone", "-q", str(self.github), ".")
+        with (other / "server/common.sh").open("a") as common:
+            common.write('echo "these are the new scripts"\n')
         (other / "new").write_text("new")
-        git(other, "add", "new")
+        git(other, "add", ".")
         git(other, "commit", "-q", "-m", "second")
         git(other, "push", "-q", "origin", "main")
+        # The app answers, as the command checks at its end.
+        self.app = FakeApp()
+        self.addCleanup(self.app.server_close)
+        self.addCleanup(self.app.shutdown)
 
-    def update(self) -> subprocess.CompletedProcess[str]:
-        return run(
-            "bash", str(REPO / "server/update.sh"), env={"APP_WAIT_SECONDS": "2"}
-        )
+    def update(self, **env: str) -> subprocess.CompletedProcess[str]:
+        port = str(self.app.server_address[1])
+        env = {"APP_WAIT_SECONDS": "2", "FITNESS_TRACKER_PORT": port, **env}
+        return run("bash", str(REPO / "server/update.sh"), env=env)
 
-    def test_host_7_runs_the_newest_main_and_keeps_the_data(self) -> None:
+    def pulls(self) -> list[str]:
+        return self.calls("docker pull")
+
+    def test_host_20_the_newest_scripts_and_the_published_image(self) -> None:
         result = self.update()
 
         self.assertEqual(0, result.returncode, result.stdout)
         self.assertEqual("second", git(REPO, "log", "-1", "--format=%s"))
-        docker = self.calls("docker")
-        self.assertLess(
-            docker.index("docker compose build --pull --no-cache"),
-            docker.index("docker compose up --detach"),
-        )
+        self.assertIn("these are the new scripts", result.stdout)
+        image = "docker pull ghcr.io/moerwald/fitness-tracker"
+        # The tag only to find the newest one, then its digest (HOST-19).
+        by_digest = f"{image}@sha256:{'b' * 64}"
+        self.assertEqual([f"{image}:latest", by_digest], self.pulls())
         self.assertTrue((REPO / ".env").exists())
-        for call in docker:
-            self.assertNotRegex(call, r"\b(down|rm|volume)\b")
+        for call in self.calls("docker"):
+            self.assertNotRegex(call, r"\b(down|volume)\b|compose build|--build ")
+        # The server files of an existing server get what part 3 needs.
+        self.assertEqual(REPO / "server/update.sh", VERSION_COMMAND.resolve())
+        self.assertTrue(RECOVER_TIMER.exists())
+        self.assertTrue(COSIGN.exists())
+        # What the app of this server was built from, before the code moved.
+        self.assertEqual("1\n", (UPDATE_STATE / "built").read_text())
+        self.assertIn("NO BACKUP is configured", result.stdout)
 
-    def test_host_7_a_failed_build_keeps_the_old_version_running(self) -> None:
-        self.state(build_fails=True)
+    def test_host_20_an_unreachable_registry_changes_nothing(self) -> None:
+        self.state(registry=False)
 
         result = self.update()
 
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("OLD version keeps running", result.stdout)
-        # The cache is emptied for the next try, and nothing else is done.
-        self.assertEqual(
-            [
-                "docker compose build --pull --no-cache",
-                "docker builder prune --all --force",
-            ],
-            self.calls("docker"),
+        self.assertIn("Nothing changed, the app keeps running", result.stdout)
+        self.assertEqual([], self.calls("docker compose stop"))
+
+    def test_host_20_a_failed_backup_stops_the_update(self) -> None:
+        values = dict.fromkeys(
+            ("daily_bucket", "monthly_bucket", "key_id", "application_key"), "x"
         )
+        nothing = "http://127.0.0.1:1"
+        values |= {"endpoint": nothing, "public_key": "age1x"}
+        BACKUP_CONFIG.parent.mkdir(exist_ok=True)
+        BACKUP_CONFIG.write_text(json.dumps(values))
+
+        result = self.update(BACKUP_WAIT_FACTOR="0.01")
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("nothing was installed", result.stdout)
+        self.assertEqual([], self.pulls())
+
+    def test_host_21_the_night_changes_no_server_file(self) -> None:
+        self.setup_script("no")
+        head = git(REPO, "rev-parse", "HEAD")
+        compose = (REPO / "compose.yaml").read_text()
+        units = [path.read_text() for path in (SERVICE, TIMER, RECOVER_SERVICE)]
+        backup_of(FAKE / "database", self)
+
+        run(str(REPO / "server/nightly.sh"))
+
+        self.assertEqual(head, git(REPO, "rev-parse", "HEAD"))
+        self.assertEqual("", git(REPO, "status", "--porcelain"))
+        self.assertEqual(compose, (REPO / "compose.yaml").read_text())
+        after = [path.read_text() for path in (SERVICE, TIMER, RECOVER_SERVICE)]
+        self.assertEqual(units, after)
 
     def test_host_7_without_the_code_nothing_happens(self) -> None:
         shutil.rmtree(self.github)
@@ -907,23 +1039,64 @@ class Update(Server):
 
         self.assertEqual("mine", (REPO / "new").read_text())
 
-    def test_host_7_says_so_if_the_new_version_does_not_answer(self) -> None:
-        self.state(app_answers=False)
 
-        result = self.update()
+def backup_of(database: Path, test: Server) -> None:
+    """A configured backup, to a storage and message service in this container."""
+    service = StorageAndMessages()
+    test.addCleanup(service.server_close)
+    test.addCleanup(service.shutdown)
+    script = (
+        "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]);"
+        "from fitness_tracker import db; db.migrate(Path(sys.argv[2]))"
+    )
+    run("python3", "-B", "-c", script, str(REPO), str(database))
+    folder = Path(tempfile.mkdtemp())
+    run("age-keygen", "-o", str(folder / "key"))
+    public = run("age-keygen", "-y", str(folder / "key")).stdout.strip()
+    BACKUP_CONFIG.parent.mkdir(exist_ok=True)
+    BACKUP_CONFIG.write_text(
+        json.dumps(
+            {
+                "endpoint": service.url,
+                "daily_bucket": "daily",
+                "monthly_bucket": "monthly",
+                "key_id": "id",
+                "application_key": os.urandom(20).hex(),
+                "public_key": public,
+                "ping_url": f"{service.url}/ping/backup",
+            }
+        )
+    )
 
-        self.assertNotEqual(0, result.returncode)
-        self.assertIn("new version does not answer", result.stdout)
-        self.assertNotIn("Updated.", result.stdout)
+
+class FakeApp(http.server.ThreadingHTTPServer):
+    """Answers as a working app without a password does."""
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), FakeAppAnswer)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class FakeAppAnswer(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        page = self.path == "/"
+        self.send_response(200 if page else 401)
+        self.end_headers()
+        text = "<title>Fitness-Tracker</title>" if page else '{"password_missing":true}'
+        self.wfile.write(text.encode())
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
 
 
 class StorageAndMessages(http.server.ThreadingHTTPServer):
     """Takes uploads, says that they are locked, and notes the pings."""
 
-    def __init__(self) -> None:
+    def __init__(self, port: int = 0) -> None:
         self.files: list[tuple[str, str, bytes]] = []
         self.pings: list[str] = []
-        super().__init__(("127.0.0.1", 0), StorageAnswer)
+        self.texts: list[str] = []  # what came with a ping
+        super().__init__(("127.0.0.1", port), StorageAnswer)
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -937,6 +1110,12 @@ class StorageAnswer(http.server.BaseHTTPRequestHandler):
             self.send_header(name.replace("_", "-"), value)
         self.end_headers()
         self.wfile.write(text.encode())
+
+    def do_POST(self) -> None:
+        text = self.rfile.read(int(self.headers["content-length"]))
+        self.server.pings.append(self.path)
+        self.server.texts.append(text.decode())
+        self.answer("OK")
 
     def do_PUT(self) -> None:
         bucket, name = self.path.split("?")[0].strip("/").split("/", 1)
@@ -1028,6 +1207,7 @@ class Backup(Server):
         # Made for this run, and typed without being shown.
         self.storage_key = os.urandom(20).hex()
         self.ping = f"/ping/{os.urandom(8).hex()}"
+        self.update_ping = f"/ping/{os.urandom(8).hex()}"
 
     def answers(self, **changes: str) -> list[tuple[str, str]]:
         values = {
@@ -1039,6 +1219,8 @@ class Backup(Server):
             "Public key": self.recipient,
             "Ping address": self.service.url + self.ping,
             "'failed'": f"{self.service.url}{self.ping}/fail",
+            "Second ping address": self.service.url + self.update_ping,
+            "'failed', update": f"{self.service.url}{self.update_ping}/fail",
         }
         names = {"endpoint": "Endpoint", "public_key": "Public key"}
         values.update({names[name]: value for name, value in changes.items()})
@@ -1115,7 +1297,9 @@ class Backup(Server):
         self.setup_script("no")
 
         self.assertIn(
-            "systemctl enable --now fitness-tracker-nightly.timer", self.calls()
+            "systemctl enable --now fitness-tracker-nightly.timer"
+            " fitness-tracker-recover.timer",
+            self.calls(),
         )
         self.assertIn("systemctl daemon-reload", self.calls())
         # The program that encrypts (HOST-13) is installed.
@@ -1146,14 +1330,18 @@ class Backup(Server):
     def test_host_12_the_command_and_the_night_make_a_backup(self) -> None:
         self.setup_with_backup()
 
-        for command in (str(BACKUP_COMMAND), str(REPO / "server/nightly.sh")):
+        night = str(REPO / "server/nightly.sh")
+        for command, pings in (
+            (str(BACKUP_COMMAND), [self.ping]),
+            (night, [self.ping, self.update_ping]),  # the update has its own
+        ):
             self.service.files.clear()
             self.service.pings.clear()
             result = run(command)
 
             self.assertEqual(0, result.returncode, result.stdout)
             self.assertEqual("daily", self.service.files[0][0])
-            self.assertEqual([self.ping], self.service.pings)
+            self.assertEqual(pings, self.service.pings)
 
     def test_host_12_a_database_that_is_not_sound_is_not_sent(self) -> None:
         self.setup_with_backup()
@@ -1186,6 +1374,75 @@ class Backup(Server):
         # The secret key is in no file of the server.
         found = run("grep", "-rlF", self.identity, "/etc", "/opt", "/var", "/root")
         self.assertEqual("", found.stdout)
+
+    def test_host_23_setup_asks_for_a_second_ping_address(self) -> None:
+        _, output = self.setup_with_backup()
+
+        config = json.loads(BACKUP_CONFIG.read_text())
+        self.assertEqual(self.service.url + self.update_ping, config["update_ping_url"])
+        self.assertNotIn(self.update_ping, output)  # typed without being shown
+        for call in self.calls():
+            self.assertNotIn(self.update_ping, call)
+
+    def test_host_23_the_night_sends_its_own_ok_for_the_update(self) -> None:
+        self.setup_with_backup()
+        self.service.pings.clear()
+
+        night = run(str(REPO / "server/nightly.sh"))
+
+        self.assertEqual(0, night.returncode, night.stdout)
+        self.assertEqual([self.ping, self.update_ping], self.service.pings)
+        self.assertNotIn(self.update_ping, night.stdout)
+
+    def test_host_23_a_server_without_a_second_address_works_and_says_so(
+        self,
+    ) -> None:
+        self.setup_with_backup()
+        config = json.loads(BACKUP_CONFIG.read_text())
+        del config["update_ping_url"], config["update_fail_url"]  # as from part 2
+        BACKUP_CONFIG.write_text(json.dumps(config))
+        self.service.pings.clear()
+
+        night = run(str(REPO / "server/nightly.sh"))
+
+        self.assertEqual(0, night.returncode, night.stdout)
+        self.assertEqual([self.ping], self.service.pings)
+        self.assertIn("no second ping address", night.stdout)
+
+    def test_host_19_the_update_comes_after_the_backup(self) -> None:
+        self.setup_with_backup()
+        (FAKE / "calls").unlink()
+
+        run(str(REPO / "server/nightly.sh"))
+
+        calls = self.calls("docker")
+        [snapshot] = [n for n, x in enumerate(calls) if "snapshot" in x]
+        [pull] = [n for n, x in enumerate(calls) if x.endswith(":latest")]
+        self.assertLess(snapshot, pull)
+
+    def test_host_19_no_backup_no_update(self) -> None:
+        self.setup_with_backup()
+        (FAKE / "database").write_bytes(b"damaged")
+        (FAKE / "calls").unlink()
+
+        night = run(str(REPO / "server/nightly.sh"))
+
+        self.assertNotEqual(0, night.returncode)
+        self.assertIn("No backup, so no update", night.stdout)
+        self.assertEqual([], self.calls("docker pull"))
+
+    def test_host_22_a_restore_waits_for_a_running_update(self) -> None:
+        self.setup_with_backup()
+        holder = hold_flock(3, "/run/fitness-tracker.lock")
+        self.addCleanup(holder.wait)
+        started = time.monotonic()
+
+        code, output = in_terminal(
+            [str(RESTORE_COMMAND)], [("Number of the backup", "")]
+        )
+
+        self.assertGreater(time.monotonic() - started, 2, output)
+        self.assertIn("Nothing changed", output)
 
     def test_host_13_setup_refuses_the_secret_key(self) -> None:
         code, output = self.setup_with_backup(public_key=self.identity)

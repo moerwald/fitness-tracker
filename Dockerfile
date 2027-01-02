@@ -17,6 +17,9 @@ RUN apk upgrade --no-cache \
     && python -m pip uninstall --yes --root-user-action ignore pip \
     && adduser -S -D -H -u 10001 app \
     && install -d -o 10001 -m 700 /data
+# The version of the server files that this image needs: the number in
+# server/version (HOST-21, tests/test_server_files.py).
+LABEL io.github.moerwald.fitness-tracker.server-files="1"
 WORKDIR /app
 COPY --from=build /app/.venv .venv
 COPY fitness_tracker fitness_tracker
