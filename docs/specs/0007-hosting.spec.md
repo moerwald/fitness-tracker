@@ -169,6 +169,10 @@ A backup is one encrypted file with the whole database. It goes to the storage o
 
 - **When** I run the command for an update
 - **Then** the same steps run at once, and I see what happened
+- **Given** no backup is set up on the server
+- **Then** the command warns me and installs the version. The night does not install it.
+- **Given** a backup is set up, and it fails
+- **Then** the command does not install the version, as in HOST-19
 
 ### HOST-21: What the night does not change (Proposal)
 
