@@ -34,7 +34,6 @@ SOURCE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SOURCE))
 
 from ci import processes, web  # noqa: E402
-from ci.server_test import StorageAndMessages  # noqa: E402
 
 # registry 3. Updated by hand.
 REGISTRY = (
@@ -287,6 +286,9 @@ class Server:
     wanted: Any = None  # the data before any update
 
     def __init__(self) -> None:
+        # Here, not at the top: it needs Unix, and this runs only in the container.
+        from ci.server_test import StorageAndMessages
+
         self.build_number = 10  # of the last version that was made
         self.service = StorageAndMessages(SERVICE_PORT)
 
