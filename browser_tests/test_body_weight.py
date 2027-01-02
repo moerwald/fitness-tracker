@@ -11,17 +11,25 @@ from typing import Any
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
 
-from browser_tests.test_progress import (
+from browser_tests.helpers import (
+    answer,
     button,
     chart,
     create,
+    dialog,
     german,
+    held_timers,
     hold,
+    keep_what_appears_new,
+    open_weight,
     reading,
     tab,
     tap,
+    tap_at_once,
     today,
+    weight_input,
 )
+from browser_tests.helpers import any_exercise_select as exercise_select
 
 URL = "/api/body-weights"
 
@@ -54,20 +62,6 @@ def stored(page: Page) -> list[float]:
     return [entry["weight"] for entry in page.request.get(URL).json()]
 
 
-def exercise_select(page: Page) -> Locator:
-    """The selection of either tab, also while it offers the body weight."""
-    return page.get_by_role("combobox", name=re.compile("^Übung"))
-
-
-def open_weight(page: Page) -> None:
-    tab(page, "Fortschritt")
-    exercise_select(page).select_option("weight")
-
-
-def weight_input(page: Page) -> Locator:
-    return page.get_by_label("Körpergewicht (kg)")
-
-
 def date_input(page: Page) -> Locator:
     return page.locator("#panel-progress").get_by_label("Datum")
 
@@ -79,47 +73,6 @@ def enter(page: Page, weight: str) -> None:
 
 def history(page: Page) -> Locator:
     return page.locator("#panel-progress").get_by_role("article")
-
-
-def dialog(page: Page) -> Locator:
-    return page.get_by_role("dialog")
-
-
-def answer(page: Page, name: str) -> None:
-    # With the keyboard: a tap would have to wait until the question can be read.
-    dialog(page).get_by_role("button", name=name, exact=True).press("Enter")
-
-
-def keep_what_appears_new(page: Page) -> None:
-    """Holds back the page's 400 ms timer, and no other, so that what appears stays new.
-
-    Not page.clock: it also replaces requestAnimationFrame, which Alpine needs to hide
-    a panel.
-    """
-    page.evaluate(
-        """() => {
-            const schedule = window.setTimeout.bind(window);
-            window.heldTimers = 0;
-            window.setTimeout = (run, delay, ...args) => {
-                if (delay !== 400) return schedule(run, delay, ...args);
-                window.heldTimers += 1;
-                return 0;
-            };
-        }"""
-    )
-
-
-def held_timers(page: Page) -> int:
-    count: int = page.evaluate("window.heldTimers")
-    return count
-
-
-def tap_at_once(page: Page, target: Locator) -> None:
-    """Without waiting until the target accepts taps, unlike click()."""
-    target.scroll_into_view_if_needed()
-    box = target.bounding_box()
-    assert box is not None
-    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
 
 def values_text(*weights: str) -> re.Pattern[str]:

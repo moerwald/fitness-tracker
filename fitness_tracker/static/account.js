@@ -4,13 +4,13 @@
 import * as api from './api.js';
 
 /** @typedef {import('./api.js').ApiError} ApiError */
-/** @typedef {ReturnType<typeof createAccount> & import('./login.js').Page} Page */
+/** @typedef {import('./tracker.js').Tracker} Tracker */
 
 // Not "failed": the server may have changed it before the answer got lost.
 const MAYBE_CHANGED = 'Keine Antwort vom Server. Das Passwort ist vielleicht schon geändert.';
 
 /** @param {unknown} component */
-const page = (component) => /** @type {Page} */ (component);
+const page = (component) => /** @type {Tracker} */ (component);
 
 export function createAccount() {
   return {

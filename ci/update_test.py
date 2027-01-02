@@ -16,7 +16,6 @@ exactly the identity of the pipeline of main.
 It uses ports 8994 to 8999 and its own compose project.
 """
 
-import http.cookiejar
 import json
 import os
 import shutil
@@ -26,13 +25,15 @@ import tempfile
 import threading
 import time
 import urllib.error
-import urllib.request
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 SOURCE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SOURCE))
+
+from ci import processes, web  # noqa: E402
 
 # registry 3. Updated by hand.
 REGISTRY = (
@@ -190,16 +191,7 @@ def run(
     stdin: str = "",
     cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        command,
-        input=stdin,
-        env={**os.environ, **(env or {})},
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        timeout=180,
-    )
+    return processes.run(*command, env=env, stdin=stdin, cwd=cwd, timeout=180)
 
 
 def must(*command: str, **options: Any) -> str:
@@ -219,48 +211,10 @@ def compose(*args: str, **options: Any) -> str:
 
 # The versions.
 
-build_number = 10  # of the last one that was made
 
-
-def image_of(kind: str, build: int | str, needs: int = 1) -> str:
-    folder = Path(tempfile.mkdtemp(dir=WORK))
-    (folder / "damages.py").write_text(DAMAGES)
-    (folder / "once.py").write_text(ONLY_ONCE)
-    (folder / "wipes.py").write_text(WIPES)
-    (folder / "breaks.py").write_text(BREAKS)
-    (folder / "migration.py").write_text(f"\n{MIGRATION}\n")
-    (folder / "Dockerfile").write_text(f"FROM fitness-tracker\n{KINDS[kind]}\n")
-    name = "io.github.moerwald.fitness-tracker"
-    tag = f"{LOCAL}-version"
-    labels = (
-        f"{name}.build={build}",
-        f"{name}.server-files={needs}",
-        f"org.opencontainers.image.revision={build_number:040x}",
-    )
-    options = [x for label in labels for x in ("--label", label)]
-    docker(
-        *("build", "--quiet", "--provenance=false", "--tag", tag),
-        *options,
-        str(folder),
-    )
-    return tag
-
-
-def publish(kind: str, build: int = 0, needs: int = 1, sign_as: str = "main") -> str:
-    """A new version, as the pipeline publishes one. Returns its digest."""
-    global build_number
-    if not build:
-        build_number += 1
-        build = build_number
-    tag = image_of(kind, build, needs)
-    env = {"COSIGN": str(BIN / "cosign"), "SIGN_AS": sign_as}
-    output = must(str(SOURCE / "ci/publish.sh"), tag, PUBLISHED, env=env)
-    return output.split("digest: ")[1].split()[0]
-
-
-def push_as_latest(label: str, signed: bool) -> None:
+def push_as_latest(server: "Server", label: str, signed: bool) -> None:
     """An image whose build number is `label`, put there past publish.sh."""
-    tag = image_of("good", label)
+    tag = server.image_of("good", label)
     docker("tag", tag, f"{PUBLISHED}:latest")
     output = docker("push", f"{PUBLISHED}:latest")
     if signed:
@@ -294,17 +248,11 @@ def latest() -> str:
 
 # The app of the server.
 
-BROWSER = urllib.request.build_opener(
-    urllib.request.ProxyHandler({}),
-    urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
-)
+BROWSER = web.browser()
 
 
 def request(path: str, body: dict[str, Any] | None = None) -> Any:
-    data = None if body is None else json.dumps(body).encode()
-    headers = {"Content-Type": "application/json"}
-    call = urllib.request.Request(URL + path, data=data, headers=headers)
-    with BROWSER.open(call, timeout=5) as response:
+    with web.send(BROWSER, URL + path, body, timeout=5) as response:
         text = response.read().decode()
     return json.loads(text) if text else None
 
@@ -316,14 +264,8 @@ def data() -> Any:
 
 
 def wait_for_app() -> None:
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        try:
-            BROWSER.open(URL + "/", timeout=2).close()
-            return
-        except OSError:
-            time.sleep(0.2)
-    check(False, "the app does not answer")
+    answers = web.wait_for(URL + "/", BROWSER, error_counts=False)
+    check(answers, "the app does not answer")
 
 
 def container() -> str:
@@ -344,10 +286,46 @@ class Server:
     wanted: Any = None  # the data before any update
 
     def __init__(self) -> None:
-        sys.path.insert(0, str(SOURCE))
+        # Here, not at the top: it needs Unix, and this runs only in the container.
         from ci.server_test import StorageAndMessages
 
+        self.build_number = 10  # of the last version that was made
         self.service = StorageAndMessages(SERVICE_PORT)
+
+    def image_of(self, kind: str, build: int | str, needs: int = 1) -> str:
+        folder = Path(tempfile.mkdtemp(dir=WORK))
+        (folder / "damages.py").write_text(DAMAGES)
+        (folder / "once.py").write_text(ONLY_ONCE)
+        (folder / "wipes.py").write_text(WIPES)
+        (folder / "breaks.py").write_text(BREAKS)
+        (folder / "migration.py").write_text(f"\n{MIGRATION}\n")
+        (folder / "Dockerfile").write_text(f"FROM fitness-tracker\n{KINDS[kind]}\n")
+        name = "io.github.moerwald.fitness-tracker"
+        tag = f"{LOCAL}-version"
+        labels = (
+            f"{name}.build={build}",
+            f"{name}.server-files={needs}",
+            f"org.opencontainers.image.revision={self.build_number:040x}",
+        )
+        options = [x for label in labels for x in ("--label", label)]
+        docker(
+            *("build", "--quiet", "--provenance=false", "--tag", tag),
+            *options,
+            str(folder),
+        )
+        return tag
+
+    def publish(
+        self, kind: str, build: int = 0, needs: int = 1, sign_as: str = "main"
+    ) -> str:
+        """A new version, as the pipeline publishes one. Returns its digest."""
+        if not build:
+            self.build_number += 1
+            build = self.build_number
+        tag = self.image_of(kind, build, needs)
+        env = {"COSIGN": str(BIN / "cosign"), "SIGN_AS": sign_as}
+        output = must(str(SOURCE / "ci/publish.sh"), tag, PUBLISHED, env=env)
+        return output.split("digest: ")[1].split()[0]
 
     def update(self, *command: str, **env: str) -> tuple[int, str]:
         """The night, or another command of fitness_tracker.update."""
@@ -406,15 +384,15 @@ def fill() -> None:
 
 
 def test_host_18_publish_moves_latest_only_forwards(server: Server) -> None:
-    first = publish("good", build=5)
+    first = server.publish("good", build=5)
     check(latest() == first, "the first version is not published")
-    newer = publish("good", build=7)
+    newer = server.publish("good", build=7)
     check(latest() == newer, "a newer version is not published")
     # A run of an older commit that ends later, or is started again.
-    publish("good", build=6)
+    server.publish("good", build=6)
     check(latest() == newer, "an older version replaced a newer one")
     # The same commit, built again, such as for fixes of the base image.
-    again = publish("answers-wrong", build=7)
+    again = server.publish("answers-wrong", build=7)
     check(latest() == again, "a rebuild of the newest commit is not published")
     calls = (WORK / "cosign-calls").read_text()
     check(f"sign --yes {PUBLISHED}@{again}" in calls, "signed another image")
@@ -431,15 +409,15 @@ def test_host_18_publish_believes_only_what_main_signed(server: Server) -> None:
         ("abc", True),
         ("1000000", False),  # a good number, but not from main
     ):
-        push_as_latest(label, signed)
-        new = publish("good")
+        push_as_latest(server, label, signed)
+        new = server.publish("good")
         check(not pwned.exists(), f"{label}: a label was run")
         check(latest() == new, f"{label}, signed {signed}: not published over it")
 
 
 def test_host_18_publish_stops_if_it_cannot_check_latest(server: Server) -> None:
     before = latest()
-    tag = image_of("good", 1)
+    tag = server.image_of("good", 1)
     env = {"COSIGN": str(BIN / "cosign"), "VERIFY_FAILS": "1"}
     result = run(str(SOURCE / "ci/publish.sh"), tag, PUBLISHED, env=env)
     check(result.returncode != 0, result.stdout)
@@ -448,7 +426,7 @@ def test_host_18_publish_stops_if_it_cannot_check_latest(server: Server) -> None
 
 def test_host_20_the_command_updates_a_server_of_part_2(server: Server) -> None:
     """Also: without a backup it says so, and goes on (HOST-19 is for the night)."""
-    publish("good")
+    server.publish("good")
     config = WORK / "backup.json"
     config.rename(WORK / "no-backup")
     code, output = run_command()
@@ -456,9 +434,12 @@ def test_host_20_the_command_updates_a_server_of_part_2(server: Server) -> None:
     check(code == 0, output)
     check("NO BACKUP is configured" in output, output)
     check("no second ping address" in output, output)
-    check(running() == str(build_number), output)
+    check(running() == str(server.build_number), output)
     server.assert_all_is_there("first update")
-    check(server.state("installed.json")["current"]["build"] == build_number, output)
+    check(
+        server.state("installed.json")["current"]["build"] == server.build_number,
+        output,
+    )
     # The server files are in place.
     check(Path("/etc/systemd/system/fitness-tracker-recover.timer").exists(), output)
 
@@ -478,12 +459,12 @@ def test_host_19_the_night_installs_a_good_version_after_the_backup(
     server.pings()
     server.service.files.clear()
     (WORK / "reachable").unlink(missing_ok=True)
-    publish("good")
+    server.publish("good")
     code, output = server.update("night")
     check(code == 0, output)
     check(server.service.files, "no backup before the update")
     check(output.index("The backup is done.") < output.index("New version"), output)
-    check(running() == str(build_number), output)
+    check(running() == str(server.build_number), output)
     # HOST-22: nobody could save while the new version was tried.
     check((WORK / "reachable").read_text() == "shut\n", "the app could be reached")
     server.assert_all_is_there("night")
@@ -494,7 +475,7 @@ def test_host_23_the_command_shows_the_version_and_when(server: Server) -> None:
     code, output = server.update("version")
     installed = server.state("installed.json")["current"]
     check(code == 0, output)
-    check(f"Version {build_number}" in output, output)
+    check(f"Version {server.build_number}" in output, output)
     check(installed["at"] and installed["at"] in output, output)
     check(installed["digest"] in output, output)
     # The command only reads.
@@ -534,7 +515,7 @@ def test_host_19_an_unreachable_registry_keeps_the_app_running(
 def test_host_19_without_a_backup_of_this_night_nothing_is_installed(
     server: Server,
 ) -> None:
-    publish("good")
+    server.publish("good")
     before = container()
     config = WORK / "backup.json"
     good = config.read_text()
@@ -560,13 +541,13 @@ def test_host_19_an_image_that_is_not_from_main_is_not_installed(
     server: Server,
 ) -> None:
     # Signed, but by another identity. The stand-in for it is another key.
-    publish("good", sign_as="other")
+    server.publish("good", sign_as="other")
     docker_calls()
     assert_refused(server, "other signer", "NOT proven")
     # Checked before it is loaded.
     check(f"pull {PUBLISHED}@" not in docker_calls(), "loaded without proof")
     # Not signed at all.
-    tag = image_of("good", build_number + 1)
+    tag = server.image_of("good", server.build_number + 1)
     docker("tag", tag, f"{PUBLISHED}:latest")
     docker("push", "--quiet", f"{PUBLISHED}:latest")
     assert_refused(server, "unsigned", "NOT proven")
@@ -576,7 +557,7 @@ def test_host_18_an_older_published_version_does_not_replace_a_newer_one(
     server: Server,
 ) -> None:
     # Somebody points "latest" at an older image with a good signature.
-    older = publish("good", build=2)
+    older = server.publish("good", build=2)
     docker("pull", f"{PUBLISHED}@{older}")
     docker("tag", f"{PUBLISHED}@{older}", f"{PUBLISHED}:latest")
     docker("push", "--quiet", f"{PUBLISHED}:latest")
@@ -590,7 +571,7 @@ def test_host_18_an_older_published_version_does_not_replace_a_newer_one(
 def test_host_21_newer_server_files_are_asked_for_and_nothing_changes(
     server: Server,
 ) -> None:
-    publish("good", needs=2)
+    server.publish("good", needs=2)
     server.service.texts.clear()
     assert_refused(server, "needs newer files", "needs newer server files")
     [text] = server.service.texts
@@ -599,7 +580,7 @@ def test_host_21_newer_server_files_are_asked_for_and_nothing_changes(
 
 def bad_version(server: Server, kind: str, message: str) -> None:
     old = running()
-    digest = publish(kind)
+    digest = server.publish(kind)
     code, output = server.update("night")
     check(code != 0 and message in output, f"{kind}: {output}")
     check("The old version runs again" in output, output)
@@ -635,7 +616,7 @@ def test_host_22_a_version_that_destroys_the_data_at_its_real_start(
 def test_host_22_a_fault_of_docker_is_not_a_bad_version(server: Server) -> None:
     server.pings()
     old = running()
-    digest = publish("good")
+    digest = server.publish("good")
     running_check = "{{.State.Running}} " + f"{PROJECT}-trial"
     for what, env in (
         ("killed from outside", {"FAULT": "kill"}),
@@ -649,7 +630,7 @@ def test_host_22_a_fault_of_docker_is_not_a_bad_version(server: Server) -> None:
         check(server.pings() == ["/ping/update/fail"], f"{what}: no 'failed'")
         check(digest not in (server.state("bad.json") or []), f"{what}: noted bad")
     code, output = server.update("night")
-    check(code == 0 and running() == str(build_number), f"not tried: {output}")
+    check(code == 0 and running() == str(server.build_number), f"not tried: {output}")
     server.pings()
 
 
@@ -657,25 +638,25 @@ def test_host_22_a_failed_command_after_the_check_is_made_up_for(
     server: Server,
 ) -> None:
     server.pings()
-    publish("good")
+    server.publish("good")
     code, output = server.update("night", FAIL_ONCE="compose up --detach")
-    check(code == 0 and running() == str(build_number), output)
+    check(code == 0 and running() == str(server.build_number), output)
     check("did not finish" not in output, f"says it failed: {output}")
     check(server.pings() == ["/ping/update"], "the new version runs: OK")
 
 
 def test_host_24_a_failed_cleaning_is_not_a_failed_update(server: Server) -> None:
     server.pings()
-    publish("good")
+    server.publish("good")
     code, output = server.update("night", FAIL="image ls")
-    check(code == 0 and running() == str(build_number), output)
+    check(code == 0 and running() == str(server.build_number), output)
     check("not deleted this time" in output, output)
     check(server.pings() == ["/ping/update"], "the update went well")
 
 
 def test_host_22_a_nearly_full_disk_keeps_the_app_running(server: Server) -> None:
     server.pings()
-    publish("good")
+    server.publish("good")
     before = container()
     code, output = server.update("night", FITNESS_TRACKER_FREE_BYTES=str(10**15))
     check(code != 0 and "nearly full" in output, output)
@@ -688,7 +669,7 @@ def test_host_22_recover_starts_the_old_version_without_writing_env(
     server: Server,
 ) -> None:
     old = running()
-    publish("good")
+    server.publish("good")
     server.update("night", KILL="after:compose stop app")
     # As on a full disk: .env cannot be written. Nothing in it has to change.
     (REPO / ".env.new").mkdir()
@@ -702,7 +683,7 @@ def test_host_22_recover_starts_the_old_version_without_writing_env(
 def test_host_22_what_was_saved_during_a_pending_update_is_kept(
     server: Server,
 ) -> None:
-    publish("good")
+    server.publish("good")
     server.update("night", KILL="after:port ")
     # Somebody starts the app by hand, and uses it.
     compose("up", "--detach", "--no-build")
@@ -730,7 +711,7 @@ def test_host_24_old_kept_data_goes_also_without_a_new_version(
     server.update("night", FITNESS_TRACKER_REGISTRY_IMAGE=closed)
     check(not [x for x in kept_files() if x.startswith(old)], "old kept data stays")
     plant_old_kept_data()
-    publish("good", sign_as="other")
+    server.publish("good", sign_as="other")
     server.update("night")
     check(not [x for x in kept_files() if x.startswith(old)], "stays after refusal")
     server.pings()
@@ -757,7 +738,7 @@ def test_host_22_a_version_that_fails_only_at_its_real_start(server: Server) -> 
 
 
 def test_host_22_a_bad_version_is_not_tried_again_at_night(server: Server) -> None:
-    publish("does-not-start")
+    server.publish("does-not-start")
     server.update("night")
     server.pings()
     before = container()
@@ -776,23 +757,23 @@ def test_host_23_no_ok_until_a_failed_version_or_a_newer_one_is_installed(
     server: Server,
 ) -> None:
     server.pings()
-    publish("does-not-start")
+    server.publish("does-not-start")
     server.update("night")
     check(server.pings() == ["/ping/update/fail"], "no 'failed'")
     for night in (1, 2):
         code, output = server.update("night")
         check(code == 0 and server.pings() == [], f"night {night}: {output}")
-    publish("good")  # a newer one
+    server.publish("good")  # a newer one
     for night in (1, 2):
         code, output = server.update("night")
         check(server.pings() == ["/ping/update"], f"night {night} after: {output}")
     # The same version, which works when tried by hand.
-    digest = publish("good")
+    digest = server.publish("good")
     (STATE / "bad.json").write_text(json.dumps([digest]))
     server.update("night")
     check(server.pings() == [], "OK although the newest version is not installed")
     code, output = server.update("now")
-    check(code == 0 and running() == str(build_number), output)
+    check(code == 0 and running() == str(server.build_number), output)
     check(server.pings() == ["/ping/update"], "no OK after it was installed")
     server.update("night")
     check(server.pings() == ["/ping/update"], "no OK in the night after")
@@ -822,7 +803,7 @@ def kill_and_recover(server: Server, kill: str, command: str, phase: str) -> Non
 def test_host_22_killed_before_the_new_version_passed(server: Server) -> None:
     old = running()
     server.pings()
-    publish("good")
+    server.publish("good")
     for kill, phase in (
         ("before:compose stop app", "keeping"),
         ("after:compose stop app", "keeping"),
@@ -836,13 +817,13 @@ def test_host_22_killed_before_the_new_version_passed(server: Server) -> None:
         # HOST-23: an interrupted update is a failed one, not a bad version.
         check("/ping/update/fail" in server.pings(), f"{kill}: no 'failed'")
     code, output = server.update("night")
-    check(code == 0 and running() == str(build_number), f"tried again: {output}")
+    check(code == 0 and running() == str(server.build_number), f"tried again: {output}")
     server.assert_all_is_there("after all the interruptions")
 
 
 def test_host_22_killed_while_going_back(server: Server) -> None:
     old = running()
-    publish("damages")
+    server.publish("damages")
     for kill, phase in (
         ("before:- restore", "reverting"),
         ("after:- restore", "reverting"),
@@ -855,16 +836,16 @@ def test_host_22_killed_while_going_back(server: Server) -> None:
 
 def test_host_22_killed_after_the_new_version_passed(server: Server) -> None:
     for kill in ("before:compose up --detach", "after:compose up --detach"):
-        publish("good")
+        server.publish("good")
         kill_and_recover(server, kill, "night", "accepted")
-        check(running() == str(build_number), f"{kill}: not the new version")
+        check(running() == str(server.build_number), f"{kill}: not the new version")
         server.assert_all_is_there(kill)
 
 
 def test_host_22_only_one_at_a_time(server: Server) -> None:
     import fcntl
 
-    publish("good")
+    server.publish("good")
     server.update("night", KILL="after:compose stop app")
     with open(os.environ["FITNESS_TRACKER_LOCK"], "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -876,7 +857,7 @@ def test_host_22_only_one_at_a_time(server: Server) -> None:
 
 def test_host_24_only_two_images_and_no_old_kept_data(server: Server) -> None:
     for _ in range(2):  # so that there is one older than the one before
-        publish("good")
+        server.publish("good")
         code, output = server.update("night")
         check(code == 0, output)
     installed = server.state("installed.json")
@@ -903,20 +884,20 @@ def test_host_21_a_new_migration_comes_with_newer_server_files(
     server.pings()
     # The number was not raised: the check of the new version still notices.
     old = running()
-    publish("migrates")
+    server.publish("migrates")
     code, output = server.update("night")
     check(code != 0 and "the database has schema" in output, output)
     check(running() == old, "installed, and the next backup would fail")
     server.assert_all_is_there("forgotten number")
     # With the number, and after fitness-tracker-update has brought the files.
-    publish("migrates", needs=2)
+    server.publish("migrates", needs=2)
     code, output = server.update("night")
     check(code != 0 and "needs newer server files" in output, output)
     (REPO / "server/version").write_text("2\n")
     with (REPO / "fitness_tracker/db.py").open("a") as schema:
         schema.write(f"\n{MIGRATION}\n")
     code, output = server.update("night")
-    check(code == 0 and running() == str(build_number), output)
+    check(code == 0 and running() == str(server.build_number), output)
     server.assert_all_is_there("migration")
     code, output = server.update("night")  # its backup takes the new schema
     check(code == 0 and "The backup is done." in output, output)

@@ -33,7 +33,7 @@ The lock `refuse()` stays the only place that protects the app.
 
 ## Part 2: Page and test tools
 
-- [ ] Part 2
+- [x] Part 2
 
 **Page** (`fitness_tracker/static/`):
 - New `messages.js`: "Laden fehlgeschlagen. …" (4 times), "Keine Verbindung zum Server." (2 times) and the text `GONE`. Then `calendar.js` does not import from `tracker.js` anymore.

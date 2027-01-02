@@ -1,6 +1,6 @@
 // The form for one workout: what it holds and what it sends.
 
-import { germanNumber, toNumber } from './numbers.js';
+import { germanNumber, toDecimal, toNumber } from './numbers.js';
 
 export const MAX_SETS = 50; // also in workouts.py
 
@@ -50,7 +50,7 @@ export function toWorkout(form) {
     date: form.date,
     note: form.note,
     sets: form.sets.map((set) => ({
-      weight: toNumber(set.weight, /^-?(\d+(\.\d*)?|\.\d+)$/),
+      weight: toDecimal(set.weight),
       reps: toNumber(set.reps, /^-?\d+$/),
     })),
   };

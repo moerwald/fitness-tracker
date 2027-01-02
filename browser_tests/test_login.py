@@ -19,13 +19,17 @@ from playwright.sync_api import (
     expect,
 )
 
-from browser_tests.test_body_weight import (
+from browser_tests.helpers import (
     answer,
+    button,
+    chart,
+    create,
     dialog,
+    hold,
     open_weight,
+    tab,
     weight_input,
 )
-from browser_tests.test_progress import button, chart, create, hold, tab
 from ci.container import TEST_PASSPHRASE
 
 

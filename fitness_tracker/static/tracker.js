@@ -4,7 +4,9 @@ import { createAccount } from './account.js';
 import * as api from './api.js';
 import { berlinDay, followDate, germanDate } from './dates.js';
 import { content, isStored, keepAsNew, MAX_SETS, newSet, rebase, toForm, toWorkout } from './form.js';
+import { latestOnly } from './latest.js';
 import { createLogin } from './login.js';
+import { GONE, loadFailed } from './messages.js';
 import { germanNumber } from './numbers.js';
 
 /** @typedef {import('./api.js').Exercise} Exercise */
@@ -12,6 +14,11 @@ import { germanNumber } from './numbers.js';
 /** @typedef {import('./api.js').ApiError} ApiError */
 /** @typedef {import('./form.js').Form} Form */
 /** @typedef {typeof TABS[number]} Tab */
+/**
+ * The component, as this and the components inside it use it.
+ *
+ * @typedef {ReturnType<typeof createTracker>} Tracker
+ */
 
 const TABS = /** @type {const} */ (['training', 'progress', 'calendar']);
 
@@ -25,12 +32,12 @@ const byName = (a, b) => a.name.localeCompare(b.name, 'de');
 // read yet.
 const READING_TIME = 400; // milliseconds
 
-export const GONE = 'Dieses Training gibt es nicht mehr.';
 const GONE_INPUT_KEPT = `${GONE} Die Eingaben bleiben als neues Training im Formular.`;
 
 // Getters need their type written down: TypeScript cannot work it out from `this`.
 export function createTracker() {
   let settle = () => {}; // answers the question that is open
+  const startReload = latestOnly();
 
   return {
     // Only for the type check: it adds nothing, Alpine provides these itself.
@@ -62,7 +69,6 @@ export function createTracker() {
     freshTimer: 0,
     busy: false, // a user action is running
     timer: 0, // hides the message
-    turn: 0, // of reload(), so that only the latest one counts
 
     init() {
       api.onLoggedOut((error, action) => this.lock(error, action));
@@ -141,10 +147,10 @@ export function createTracker() {
     // Fetches the data again. It never throws, so that a failure here does not
     // look like a failed save. An outdated form is then dropped.
     async reload({ newForm = false } = {}) {
-      const turn = ++this.turn;
+      const isLatest = startReload();
       try {
         const exercises = await api.listExercises();
-        if (turn !== this.turn) return;
+        if (!isLatest()) return;
         this.exercises = exercises.sort(byName);
         this.exercisesLoaded = true;
         if (this.access === 'unknown') this.access = 'in';
@@ -158,7 +164,7 @@ export function createTracker() {
             api.getTemplate(selectedId),
             api.listWorkouts(selectedId),
           ]);
-          if (turn !== this.turn) return;
+          if (!isLatest()) return;
           this.workouts = workouts;
           this.loaded = true;
           const id = this.form?.id;
@@ -177,12 +183,12 @@ export function createTracker() {
         }
         this.loadError = '';
       } catch (error) {
-        if (turn !== this.turn) return;
+        if (!isLatest()) return;
         if (newForm) this.form = null;
         this.workouts = [];
         this.loaded = false;
         const { status, message } = /** @type {ApiError} */ (error);
-        this.loadError = status === 401 ? '' : `Laden fehlgeschlagen. ${message}`;
+        this.loadError = status === 401 ? '' : loadFailed(message);
       }
     },
 
@@ -272,6 +278,7 @@ export function createTracker() {
      * @param {string} question
      * @param {string} yes
      * @param {string} no
+     * @returns {Promise<boolean>}
      */
     ask(question, yes, no) {
       // Nothing lies on top of the password form.
@@ -307,6 +314,7 @@ export function createTracker() {
       if (this.fresh && event.detail) event.preventDefault();
     },
 
+    /** @returns {Promise<boolean>} */
     async mayDrop() {
       return !this.dirty || this.ask('Nicht gespeicherte Eingaben im Training verwerfen?', 'Verwerfen', 'Nein');
     },

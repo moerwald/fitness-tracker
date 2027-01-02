@@ -1,6 +1,7 @@
 // Access to the server, and what it sends.
 
 import { setServerTime } from './dates.js';
+import { NO_CONNECTION } from './messages.js';
 
 /** @typedef {{ id: number, name: string }} Exercise */
 /** @typedef {{ weight: number | null, reps: number }} StoredSet */
@@ -99,7 +100,7 @@ async function api(method, url, body) {
       signal: AbortSignal.timeout?.(20000),
     });
   } catch {
-    throw { message: 'Keine Verbindung zum Server.', offline: true };
+    throw { message: NO_CONNECTION, offline: true };
   }
   const serverTime = response.headers.get('X-Server-Time');
   if (serverTime) setServerTime(Number(serverTime));

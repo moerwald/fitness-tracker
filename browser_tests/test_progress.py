@@ -5,82 +5,28 @@ picture, so these tests read its text alternative and tap on it.
 """
 
 import re
-import uuid
-from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import timedelta
 
 import pytest
-from playwright.sync_api import Locator, Page, Route, expect
+from playwright.sync_api import Page, Route, expect
 
-
-def today() -> date:
-    return datetime.now(ZoneInfo("Europe/Berlin")).date()
-
-
-def german(day: date) -> str:
-    return f"{day:%d.%m.%Y}"
-
-
-def create(page: Page, *workouts: tuple[int, float]) -> str:
-    """A new exercise with one set of 10 reps for each (days ago, weight)."""
-    name = f"Fortschritt {uuid.uuid4().hex[:8]}"
-    response = page.request.post("/api/exercises", data={"name": name})
-    assert response.ok
-    url = f"/api/exercises/{response.json()['id']}/workouts"
-    for days_ago, weight in workouts:
-        day = today() - timedelta(days=days_ago)
-        sets = [{"weight": weight, "reps": 10}]
-        body = {"date": day.isoformat(), "sets": sets}
-        assert page.request.post(url, data=body).ok
-    page.reload()  # so that the page knows the exercise
-    return name
-
-
-def tab(page: Page, name: str) -> None:
-    page.get_by_role("tab", name=name).click()
-    # The other panel is hidden a moment later, with a select of the same name.
-    # Each by its id: while both show, Playwright tries again.
-    shown, hidden = "training", "progress"
-    if name == "Fortschritt":
-        shown, hidden = hidden, shown
-    expect(page.locator(f"#panel-{shown}")).to_be_visible()
-    expect(page.locator(f"#panel-{hidden}")).to_be_hidden()
-
-
-def exercise_select(page: Page) -> Locator:
-    return page.get_by_role("combobox", name="Übung", exact=True)
-
-
-def chart(page: Page) -> Locator:
-    return page.get_by_role("img", name=re.compile("^Diagramm"))
-
-
-def button(page: Page, name: str) -> Locator:
-    return page.get_by_role("button", name=name, exact=True)
-
-
-def reading(page: Page) -> Locator:
-    """Date and value of the tapped point."""
-    return page.locator("#panel-progress").get_by_role("status")
+from browser_tests.helpers import (
+    button,
+    chart,
+    create,
+    exercise_select,
+    german,
+    hold,
+    reading,
+    tab,
+    tap,
+    today,
+)
 
 
 def pressed(page: Page, *names: str) -> None:
     for name in names:
         expect(button(page, name)).to_have_attribute("aria-pressed", "true")
-
-
-def hold(page: Page, url: str, method: str = "GET") -> list[Route]:
-    """Keeps the first such request back until the test lets it go on."""
-    held: list[Route] = []
-
-    def keep(route: Route) -> None:
-        if route.request.method == method and not held:
-            held.append(route)
-        else:
-            route.continue_()
-
-    page.route(url, keep)
-    return held
 
 
 def axis_labels(page: Page, axis: str) -> list[str]:
@@ -95,13 +41,6 @@ def open_progress(page: Page, *workouts: tuple[int, float]) -> str:
     exercise_select(page).select_option(label=name)
     tab(page, "Fortschritt")
     return name
-
-
-def tap(page: Page, x: float) -> None:
-    """In the middle of the height, at this share of the width of the chart."""
-    box = chart(page).bounding_box()
-    assert box is not None
-    chart(page).click(position={"x": box["width"] * x, "y": box["height"] / 2})
 
 
 def test_progress_1_and_2_tabs_share_the_exercise(app: Page) -> None:

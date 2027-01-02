@@ -11,10 +11,7 @@ time.
 The image "fitness-tracker" must exist (docker build -t fitness-tracker .).
 """
 
-import http.cookiejar
 import json
-import os
-import subprocess
 import sys
 import time
 import urllib.error
@@ -22,6 +19,10 @@ import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from ci import processes, web  # noqa: E402
 
 SECOND = sys.argv[2:] == ["second"]
 PROJECT = "fitness-tracker-check-second" if SECOND else "fitness-tracker-check"
@@ -36,36 +37,25 @@ START_SECONDS = 30
 STATIC = Path(__file__).resolve().parent.parent / "fitness_tracker" / "static"
 
 
-# Keeps the session cookie. No proxy: the app is on this computer.
-BROWSER = urllib.request.build_opener(
-    urllib.request.ProxyHandler({}),
-    urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
-)
+BROWSER = web.browser()
 
 
-# Empty: the app as on the own computer, also when .env of this folder names one.
-server_name = ""
-
-
-def run(*command: str, stdin: str | None = None) -> str:
-    env = {**os.environ, "FITNESS_TRACKER_PORT": PORT}
-    env["FITNESS_TRACKER_HOST"] = server_name
-    result = subprocess.run(
-        command, check=True, input=stdin, stdout=subprocess.PIPE, text=True, env=env
-    )
+def run(*command: str, stdin: str | None = None, server_name: str = "") -> str:
+    # Empty: the app as on the own computer, also when .env of this folder names
+    # one.
+    env = {"FITNESS_TRACKER_PORT": PORT, "FITNESS_TRACKER_HOST": server_name}
+    result = processes.run(*command, env=env, stdin=stdin, stderr=None, check=True)
     return result.stdout.strip()
 
 
-def compose(*args: str, stdin: str | None = None) -> str:
-    return run("docker", "compose", "-p", PROJECT, *args, stdin=stdin)
+def compose(*args: str, stdin: str | None = None, server_name: str = "") -> str:
+    command = ("docker", "compose", "-p", PROJECT, *args)
+    return run(*command, stdin=stdin, server_name=server_name)
 
 
 def request(path: str, body: dict[str, Any] | None = None) -> tuple[str, str]:
     """Content type and text of the answer. Any error status raises."""
-    data = None if body is None else json.dumps(body).encode()
-    headers = {"Content-Type": "application/json"}
-    call = urllib.request.Request(URL + path, data=data, headers=headers)
-    with BROWSER.open(call, timeout=5) as response:
+    with web.send(BROWSER, URL + path, body, timeout=5) as response:
         return response.headers["Content-Type"], response.read().decode()
 
 
@@ -82,9 +72,9 @@ def answers() -> bool:
     return True
 
 
-def up() -> None:
+def up(server_name: str = "") -> None:
     deadline = time.monotonic() + START_SECONDS
-    compose("up", "--detach", "--no-build")
+    compose("up", "--detach", "--no-build", server_name=server_name)
     problem = "the answer is not the app's"
     while time.monotonic() < deadline:
         try:
@@ -172,12 +162,9 @@ def status(
 ) -> tuple[int, str, str]:
     """Status, cookie and text of an answer, with headers that BROWSER and its
     cookies would not send."""
-    data = None if body is None else json.dumps(body).encode()
-    headers = {"Content-Type": "application/json", **headers}
-    call = urllib.request.Request(URL + path, data=data, headers=headers)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(call, timeout=5) as response:
+        with web.send(opener, URL + path, body, headers, timeout=5) as response:
             cookie = response.headers["Set-Cookie"] or ""
             return response.status, cookie, response.read().decode()
     except urllib.error.HTTPError as error:
@@ -195,9 +182,7 @@ def check_own_computer() -> None:
 def check_server_address(workouts: str) -> str:
     """HOST-3: the app with an address, asked as Tailscale Serve passes requests
     on. Returns the cookie of a login at the address."""
-    global server_name
-    server_name = SERVER_NAME
-    up()  # compose replaces the container, because the setting changed
+    up(SERVER_NAME)  # compose replaces the container, because the setting changed
     at_address = {
         "Host": SERVER_NAME,
         "Origin": f"https://{SERVER_NAME}",
@@ -248,7 +233,7 @@ def check_restart(workouts: str, session: str) -> None:
     fail("The app did not start again with its data and the login.")
 
 
-def check_file_rights() -> None:
+def check_file_rights(server_name: str) -> None:
     """HOST-8, also for a database that could be read by everyone before."""
     database = "/data/fitness-tracker.db"
 
@@ -259,7 +244,7 @@ def check_file_rights() -> None:
         fail(f"Others could read the database: {rights()}")
     compose("exec", "-T", "app", "chmod", "644", database)
     compose("restart", "app")
-    up()
+    up(server_name)
     if rights() != "700 10001\n600 10001":
         fail(f"An existing database stays readable for others: {rights()}")
     print("Only the user of the app can read the database.")
@@ -289,7 +274,7 @@ def check() -> None:
         workouts = check_data_survives()
         session = check_server_address(workouts)
         check_restart(workouts, session)
-        check_file_rights()
+        check_file_rights(SERVER_NAME)  # it keeps the address
         check_logs(session)
     finally:
         stop()

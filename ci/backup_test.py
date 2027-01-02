@@ -13,23 +13,18 @@ It uses ports 8990 to 8993 and its own compose projects, so your own app and its
 data stay untouched.
 """
 
-import fcntl
 import hashlib
-import http.cookiejar
 import http.server
 import json
 import os
 import secrets
-import select
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import termios
 import threading
 import time
 import urllib.error
-import urllib.request
 import uuid
 import xml.etree.ElementTree as ElementTree
 from collections.abc import Iterator
@@ -40,6 +35,8 @@ from typing import Any
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
 
+from ci import processes, web  # noqa: E402
+from ci.terminal import in_terminal  # noqa: E402
 from fitness_tracker.s3 import Storage, open_url  # noqa: E402
 
 # Versity S3 Gateway 1.12.0. Updated by hand.
@@ -74,13 +71,12 @@ def passed(message: str) -> None:
 
 
 def run(*command: str, env: dict[str, str] | None = None, stdin: str = "") -> str:
-    result = subprocess.run(
-        command,
-        input=stdin,
-        env={**os.environ, **(env or {})},
+    result = processes.run(
+        *command,
+        env=env,
+        stdin=stdin,
         cwd=PROJECT,
-        capture_output=True,
-        text=True,
+        stderr=subprocess.PIPE,
         timeout=120,
     )
     check(result.returncode == 0, f"{command[:4]}: {result.stdout}{result.stderr}")
@@ -198,16 +194,8 @@ def storage() -> Iterator[None]:
 
 
 def wait_for(url: str) -> None:
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(url, timeout=2):
-                return
-        except urllib.error.HTTPError:
-            return
-        except OSError:
-            time.sleep(0.2)
-    sys.exit(f"FAILED: nothing answers at {url}")
+    if not web.wait_for(url, error_counts=True):
+        sys.exit(f"FAILED: nothing answers at {url}")
 
 
 # The apps.
@@ -224,13 +212,7 @@ class App:
             "FITNESS_TRACKER_HOST": "",
         }
         self.phrase = phrase
-        self.browser = self.new_browser()
-
-    def new_browser(self) -> urllib.request.OpenerDirector:
-        jar = http.cookiejar.CookieJar()
-        return urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar)
-        )
+        self.browser = web.browser()
 
     def compose(self, *args: str, stdin: str = "") -> str:
         return run("docker", "compose", *args, env=self.env, stdin=stdin)
@@ -244,11 +226,9 @@ class App:
         check(self.login(self.phrase) == 204, "login")
 
     def call(self, path: str, body: dict[str, Any] | None = None) -> tuple[int, str]:
-        data = None if body is None else json.dumps(body).encode()
-        headers = {"Content-Type": "application/json"}
-        request = urllib.request.Request(self.url + path, data=data, headers=headers)
         try:
-            with self.browser.open(request, timeout=10) as response:
+            url = self.url + path
+            with web.send(self.browser, url, body, timeout=10) as response:
                 return response.status, response.read().decode()
         except urllib.error.HTTPError as error:
             return error.code, ""
@@ -331,13 +311,11 @@ class Backup:
         }
 
     def command(self, app: App, *args: str) -> tuple[int, str]:
-        result = subprocess.run(
-            [sys.executable, "-B", "-m", "fitness_tracker.backup", *args],
+        result = processes.run(
+            *(sys.executable, "-B", "-m", "fitness_tracker.backup", *args),
             cwd=PROJECT,
-            env={**os.environ, **self.env(app)},
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
+            env=self.env(app),
+            stdin=None,
             timeout=120,
         )
         output = result.stdout
@@ -363,47 +341,12 @@ class Backup:
             ("Secret key of the backups", identity),
             ("[yes/no]", "yes"),
         )
-        code, output = in_terminal([*command, *docker], env, dialog)
+        code, output = in_terminal(
+            [*command, *docker], dialog, env=env, cwd=PROJECT, seconds=120
+        )
         check(identity not in output, "the secret key is visible while typed")
         check(SERVER_KEY not in output, "the storage key is visible")
         return code, output
-
-
-def in_terminal(
-    command: list[str], env: dict[str, str], dialog: tuple[tuple[str, str], ...]
-) -> tuple[int, str]:
-    master, terminal = os.openpty()
-    process = subprocess.Popen(
-        command,
-        cwd=PROJECT,
-        env=env,
-        stdin=terminal,
-        stdout=terminal,
-        stderr=terminal,
-        start_new_session=True,
-        preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
-    )
-    os.close(terminal)
-    shown = b""
-    waiting = list(dialog)
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        if select.select([master], [], [], 0.1)[0]:
-            try:
-                piece = os.read(master, 4096)
-            except OSError:  # the program is gone
-                break
-            if not piece:
-                break
-            shown += piece
-        elif process.poll() is not None:
-            break
-        if waiting and waiting[0][0].encode() in shown:
-            time.sleep(0.2)  # until the echo is off
-            os.write(master, f"{waiting.pop(0)[1]}\n".encode())
-    code = process.wait(timeout=30)
-    os.close(master)
-    return code, shown.decode(errors="replace")
 
 
 # The checks.

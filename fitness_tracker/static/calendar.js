@@ -3,36 +3,15 @@
 
 import * as api from './api.js';
 import { addMonths, calendarMonth, germanDate } from './dates.js';
-import { GONE } from './tracker.js';
+import { latestOnly } from './latest.js';
+import { GONE, loadFailed } from './messages.js';
 
 /** @typedef {import('./api.js').DayWorkout} DayWorkout */
 /** @typedef {import('./api.js').ApiError} ApiError */
-
-/**
- * What is used of the tracker component.
- *
- * @typedef {object} Tracker
- * @property {string} tab
- * @property {number | null} selectedId
- * @property {string} today
- * @property {() => void} followDay
- * @property {boolean} storing A workout or an exercise is being changed.
- * @property {boolean} missing Something of the training tab is not loaded.
- * @property {() => void} retry
- * @property {(message: string, failed: boolean) => void} notify
- * @property {string} message
- * @property {boolean} loaded The history of the selected exercise.
- * @property {{ id: number }[]} workouts That history.
- * @property {() => Promise<void>} reload
- * @property {() => Promise<boolean>} mayDrop
- * @property {(id: number) => Promise<void>} show
- * @property {(tab: 'training') => void} showTab
- * @property {(action: () => Promise<void>) => Promise<void>} run
- * @property {(callback: () => void) => void} $nextTick
- */
+/** @typedef {import('./tracker.js').Tracker} Tracker */
 
 export function createCalendar() {
-  let turn = 0; // of loadCalendar(), so that only the latest one counts
+  const startLoad = latestOnly();
 
   // Beware of the names: Alpine merges this component with the tracker, and a
   // name here silently replaces the tracker's.
@@ -80,7 +59,7 @@ export function createCalendar() {
           this.loadCalendar(storing, this.trainedDays !== null);
         } else {
           // What is stored may change meanwhile: it is asked for again.
-          turn += 1;
+          startLoad(); // an answer that is on its way is outdated
           this.dropCalendar();
         }
       });
@@ -115,7 +94,7 @@ export function createCalendar() {
      * @param {boolean} refresh Keep what is shown while asking.
      */
     async loadCalendar(storing, refresh) {
-      const mine = ++turn;
+      const isLatest = startLoad();
       if (!refresh) this.dropCalendar();
       if (storing) return;
       // Asked for at once with the days, so that a tap does not wait twice. The
@@ -126,7 +105,7 @@ export function createCalendar() {
       let answered = false; // the days have arrived
       try {
         const days = await api.listWorkoutDays();
-        if (mine !== turn) return;
+        if (!isLatest()) return;
         answered = true;
         // The answer has told the time of the server.
         this.tracker.followDay();
@@ -140,11 +119,11 @@ export function createCalendar() {
         }
         this.trainedDays = days;
         const workouts = await (early && this.chosenDay === asked ? early : api.listDayWorkouts(this.chosenDay));
-        if (mine !== turn) return;
+        if (!isLatest()) return;
         this.dayWorkouts = workouts;
         this.calendarError = '';
       } catch (thrown) {
-        if (mine !== turn) return;
+        if (!isLatest()) return;
         const { status, message, offline } = /** @type {ApiError} */ (thrown);
         // Without a connection, what is shown stays.
         if (refresh && offline && this.dayWorkouts) return;
@@ -152,7 +131,7 @@ export function createCalendar() {
         if (status === 401 || !(answered || (refresh && offline))) this.trainedDays = null;
         this.dayWorkouts = null;
         if (status === 401) return; // the page asks for the password
-        this.calendarError = `Laden fehlgeschlagen. ${message}`;
+        this.calendarError = loadFailed(message);
       }
     },
 

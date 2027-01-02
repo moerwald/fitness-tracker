@@ -4,32 +4,18 @@
 
 import * as api from './api.js';
 import { germanDate } from './dates.js';
+import { latestOnly } from './latest.js';
+import { loadFailed } from './messages.js';
 import { drawPlot, loadLibrary } from './plot.js';
 
 /** @typedef {import('./api.js').ProgressPoint} ProgressPoint */
 /** @typedef {import('./api.js').BodyWeight} BodyWeight */
 /** @typedef {import('./api.js').ApiError} ApiError */
 /** @typedef {import('./plot.js').PlotPoint} PlotPoint */
+/** @typedef {import('./tracker.js').Tracker} Tracker */
 /** @typedef {'top_weight' | 'volume' | 'max_reps'} ValueKey */
 /** @typedef {number | 'weight' | null} Subject An exercise or the body weight. */
 /** @typedef {'in_3_months' | 'in_1_year' | 'all'} RangeKey */
-
-/**
- * What is used of the tracker component.
- *
- * @typedef {object} Tracker
- * @property {string} tab
- * @property {number | null} selectedId
- * @property {{ name: string } | undefined} selected
- * @property {boolean} weightShown "Körpergewicht" is chosen.
- * @property {string} today
- * @property {() => void} followDay
- * @property {boolean} storing A workout is being saved or deleted, or an exercise changed.
- * @property {boolean} missing Something of the training tab is not loaded.
- * @property {() => void} retry
- * @property {(message: string, failed: boolean) => void} notify
- * @property {() => Promise<void>} reload
- */
 
 /** @type {{ key: ValueKey, label: string, unit: string }[]} */
 const VALUES = [
@@ -50,7 +36,7 @@ const RANGES = [
 export function createProgress() {
   // Not part of the state: Alpine would wrap the chart, and follow() would
   // react to its own changes.
-  let turn = 0; // of load(), so that only the latest one counts
+  const startLoad = latestOnly();
   let plot = /** @type {{ destroy(): void } | null} */ (null);
   // The last exercise with workouts, or with a value chosen by the user.
   let shownId = /** @type {number | null} */ (null);
@@ -174,7 +160,7 @@ export function createProgress() {
      * @param {boolean} [options.refresh] Keep the chart while asking.
      */
     async load(id, { storing, refresh = false }) {
-      const mine = ++turn;
+      const isLatest = startLoad();
       if (!refresh) this.discard();
       this.loading = !refresh && id !== null;
       if (id === null || storing) return;
@@ -183,7 +169,7 @@ export function createProgress() {
         const [answer] = await Promise.all(
           id === 'weight' ? [api.listBodyWeights()] : [api.getProgress(id), loadLibrary()],
         );
-        if (mine !== turn) return;
+        if (!isLatest()) return;
         this.loading = false;
         this.error = '';
         this.outdated = false;
@@ -204,12 +190,12 @@ export function createProgress() {
           this.points = points;
           this.pointsOf = id;
         }
-        if (id === 'weight' && points.length && !await this.loadDrawing(() => mine === turn)) return;
+        if (id === 'weight' && points.length && !await this.loadDrawing(isLatest)) return;
         this.draw();
       } catch (thrown) {
         const error = /** @type {ApiError} */ (thrown);
         // Without a connection, a chart that is shown stays, if it is not outdated.
-        if (mine !== turn || (refresh && error.offline && !this.outdated)) return;
+        if (!isLatest() || (refresh && error.offline && !this.outdated)) return;
         this.discard();
         this.loading = false;
         if (error.status === 401) return; // the page asks for the password
@@ -218,7 +204,7 @@ export function createProgress() {
           this.tracker.notify(error.message, true);
           await this.tracker.reload();
         } else {
-          this.error = `Laden fehlgeschlagen. ${error.message}`;
+          this.error = loadFailed(error.message);
         }
       }
     },
@@ -235,7 +221,7 @@ export function createProgress() {
       try {
         await loadLibrary();
       } catch (thrown) {
-        failure = `Laden fehlgeschlagen. ${/** @type {ApiError} */ (thrown).message}`;
+        failure = loadFailed(/** @type {ApiError} */ (thrown).message);
       }
       if (!current()) return false;
       this.loading = false;

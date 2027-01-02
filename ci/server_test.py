@@ -20,7 +20,6 @@ import http.server
 import json
 import os
 import pwd
-import select
 import shutil
 import signal
 import subprocess
@@ -35,6 +34,11 @@ from typing import Any
 from xml.sax.saxutils import escape
 
 SOURCE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SOURCE))
+
+from ci import processes  # noqa: E402
+from ci.terminal import in_terminal  # noqa: E402
+
 REPO = Path("/opt/fitness-tracker")
 FAKE = Path("/tmp/fake")
 BIN = Path("/usr/local/sbin")  # first in PATH
@@ -176,15 +180,7 @@ elif name == "ufw":
 def run(
     *command: str, env: dict[str, str] | None = None, stdin: str = ""
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        command,
-        input=stdin,
-        env={**os.environ, **(env or {})},
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        timeout=60,
-    )
+    return processes.run(*command, env=env, stdin=stdin, timeout=60)
 
 
 def git(folder: Path, *args: str) -> str:
@@ -1198,40 +1194,6 @@ class StorageAnswer(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         pass
-
-
-def in_terminal(command: list[str], dialog: list[tuple[str, str]]) -> tuple[int, str]:
-    """Types each answer when its question is shown."""
-    master, terminal = os.openpty()
-    process = subprocess.Popen(
-        command,
-        stdin=terminal,
-        stdout=terminal,
-        stderr=terminal,
-        start_new_session=True,
-        preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
-    )
-    os.close(terminal)
-    shown, seen = b"", 0
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        if select.select([master], [], [], 0.05)[0]:
-            try:
-                piece = os.read(master, 4096)
-            except OSError:
-                break
-            if not piece:
-                break
-            shown += piece
-        elif process.poll() is not None:
-            break
-        if dialog and (at := shown.find(dialog[0][0].encode(), seen)) >= 0:
-            seen = at + 1
-            time.sleep(0.2)  # until the echo is off
-            os.write(master, f"{dialog.pop(0)[1]}\n".encode())
-    code = process.wait(timeout=30)
-    os.close(master)
-    return code, shown.decode(errors="replace")
 
 
 class Backup(Server):
