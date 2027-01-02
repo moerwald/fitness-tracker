@@ -22,7 +22,7 @@ import pytest
 from fastapi.testclient import TestClient
 from helpers import PASSPHRASE, Clock, add_exercise, history, log
 
-from fitness_tracker import backup, database_file, db, login, s3
+from fitness_tracker import backup, database_file, db, passwords, s3
 from fitness_tracker.app import create_app
 
 OTHER_PHRASE = "Kniebeuge am Morgen 34"
@@ -47,7 +47,7 @@ def insert(path: Path, name: str) -> None:
 def database(path: Path, *exercises: str, phrase: str = PASSPHRASE) -> Path:
     db.migrate(path)
     with db.connect(path) as conn:
-        login.set_password(conn, phrase)
+        passwords.set_password(conn, phrase)
     for name in exercises:
         insert(path, name)
     return path
@@ -600,7 +600,7 @@ def test_host_16_the_app_has_the_data_of_the_backup(
 def logged_in(path: Path, clock: Clock, phrase: str) -> TestClient:
     app = create_app(db_path=path, clock=clock)
     with db.connect(path) as conn:
-        login.set_password(conn, phrase)
+        passwords.set_password(conn, phrase)
     client = TestClient(app, base_url="http://127.0.0.1")
     assert client.post("/api/login", json={"password": phrase}).status_code == 204
     return client

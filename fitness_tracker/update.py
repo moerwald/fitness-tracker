@@ -71,7 +71,7 @@ BUILD_LABEL = "io.github.moerwald.fitness-tracker.build"
 SERVER_LABEL = "io.github.moerwald.fitness-tracker.server-files"
 REVISION_LABEL = "org.opencontainers.image.revision"
 
-# As in login.py, which needs libraries that the server does not have.
+# As in sessions.py, which needs libraries that the server does not have.
 COOKIE = "fitness_session"
 
 KEEP_DAYS = 7

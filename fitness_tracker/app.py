@@ -21,6 +21,7 @@ from fitness_tracker import (
     exercises,
     login,
     progress,
+    sessions,
     workouts,
 )
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, error_response
@@ -82,7 +83,7 @@ def create_app(
     # For the dependencies in dependencies.py.
     app.state.connect = partial(db.connect, path)
     app.state.clock = clock
-    # For the cookie in login.py.
+    # For the cookie in sessions.py.
     app.state.public_host = public_host
     app.add_middleware(login.OnlyHttp)
 
@@ -96,7 +97,7 @@ def create_app(
                 # In a thread: it reads the database.
                 refusal = await run_in_threadpool(login.refuse, request)
                 response = refusal or await call_next(request)
-                login.renew_cookie(request, response)
+                sessions.renew_cookie(request, response)
             except Exception:
                 # Handled here, so that this answer gets the headers too.
                 logging.getLogger("uvicorn.error").exception("Request failed")

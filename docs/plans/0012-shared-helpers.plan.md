@@ -19,7 +19,7 @@ Eight features were built one after the other, each by a new agent. Some code no
 
 ## Part 1: Python app
 
-- [ ] Part 1
+- [x] Part 1
 
 | Topic | Found | Change |
 |---|---|---|

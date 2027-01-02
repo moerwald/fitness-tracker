@@ -27,13 +27,13 @@ from fastapi.testclient import TestClient
 from helpers import PASSPHRASE, Clock, add_exercise, assert_error, history, log
 from httpx2 import Response
 
-from fitness_tracker import db, login, set_password
+from fitness_tracker import db, passwords, set_password
 from fitness_tracker.app import create_app
 from fitness_tracker.db import MIGRATIONS
 
 PROJECT = Path(__file__).parent.parent
 NEW_PASSPHRASE = "Kurzhantel auf dem Balkon"
-REAL_SCRYPT = login.SCRYPT  # before the fixture makes it cheap
+REAL_SCRYPT = passwords.SCRYPT  # before the fixture makes it cheap
 WRONG = "Das Passwort ist falsch."
 # The answers that may be stored by nothing but the page and its files.
 PAGE = ("/", "/static")
@@ -43,7 +43,7 @@ PAGE = ("/", "/static")
 def app(db_path: Path, clock: Clock) -> FastAPI:
     app = create_app(db_path=db_path, clock=clock)
     with db.connect(db_path) as conn:
-        login.set_password(conn, PASSPHRASE)
+        passwords.set_password(conn, PASSPHRASE)
     return app
 
 
@@ -569,7 +569,7 @@ def test_login_4_100_guesses_at_once_get_5_checks(
     app: FastAPI, db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A slow check, as the real one is: only then can guesses overtake each other.
-    monkeypatch.setattr(login, "SCRYPT", REAL_SCRYPT)
+    monkeypatch.setattr(passwords, "SCRYPT", REAL_SCRYPT)
     assert command(db_path, PASSPHRASE).returncode == 0
     checks = count_checks(monkeypatch)
     start = threading.Barrier(100)
@@ -1262,7 +1262,7 @@ def test_login_16_only_the_password_that_was_checked_is_replaced(
 ) -> None:
     mine = logged_in(browser(app))
     real = hashlib.scrypt
-    other_hash = login.hash_password("ein drittes Passwort")
+    other_hash = passwords.hash_password("ein drittes Passwort")
 
     def change_meanwhile(*args: Any, **kwargs: Any) -> bytes:
         monkeypatch.setattr(hashlib, "scrypt", real)
@@ -1454,7 +1454,7 @@ def test_login_17_100_guesses_at_once_get_5_checks(
     app: FastAPI, db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A slow check, as the real one is: only then can guesses overtake each other.
-    monkeypatch.setattr(login, "SCRYPT", REAL_SCRYPT)
+    monkeypatch.setattr(passwords, "SCRYPT", REAL_SCRYPT)
     assert command(db_path, PASSPHRASE).returncode == 0
     mine = logged_in(browser(app))
     checks = count_checks(monkeypatch)
