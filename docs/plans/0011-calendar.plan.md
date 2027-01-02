@@ -1,6 +1,6 @@
 # Plan 0011: Calendar
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Specification:** [0011-calendar.spec.md](../specs/0011-calendar.spec.md)
 
 ## Goal

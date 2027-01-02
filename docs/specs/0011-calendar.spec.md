@@ -1,6 +1,6 @@
 # Specification 0011: Calendar
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Plan:** [0011-calendar.plan.md](../plans/0011-calendar.plan.md)
 
 Workout and set mean the same as in specification 0001. "Today" is the day in Europe/Berlin (TRAINING-16).
@@ -82,6 +82,8 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **Then** the calendar and the list stay, without an error
 - **When** the exercise of a workout that I tap was deleted on another device
 - **Then** I see a message, and the app shows what is really there
+- **When** the workout that I tap was deleted on another device, and its exercise still exists
+- **Then** the tab "Training" opens with the exercise, and I see "Dieses Training gibt es nicht mehr." (User)
 - **When** the server is asked for a day that does not exist, such as 30.02.2026
 - **Then** it answers with an error in German
 
