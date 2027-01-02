@@ -60,7 +60,10 @@ export function createAccount() {
       menuDialog.style.maxWidth = `${clientWidth - 2 * EDGE}px`;
       menuDialog.style.maxHeight = `${clientHeight - top - EDGE}px`;
       const { width } = menuDialog.getBoundingClientRect();
-      const seen = window.visualViewport?.offsetLeft ?? 0;
+      // Not when zoomed with two fingers: then the part in view is only a piece
+      // of the page, and the list would be pushed past its right edge.
+      const view = window.visualViewport;
+      const seen = view && Math.abs(view.scale - 1) < 0.01 ? view.offsetLeft : 0;
       const right = Math.min(button.right, seen + clientWidth - EDGE);
       menuDialog.style.top = `${top}px`;
       menuDialog.style.left = `${Math.max(seen + EDGE, right - width)}px`;

@@ -20,6 +20,7 @@ It replaces the look and the opening of the menu in LOGIN-13 of [0010 (Password 
 - **Then** a list opens directly below it with "Passwort ändern", "Abmelden" and "Überall abmelden"
 - The list is fully on the screen, also on a screen that is 320 px wide and in landscape. (Proposal)
 - The page behind it gets only a little darker. (Proposal)
+- There is no gap between the entries. (User)
 
 ### MENU-3: Close it (User)
 

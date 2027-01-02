@@ -272,11 +272,12 @@ dialog.menu-list {
   margin: 0;
   width: max-content;
   min-width: min(14rem, 100% - 2rem);
-  padding: 0.25rem;
+  padding: 0.125rem 0.25rem;
   overflow: auto;
   touch-action: manipulation; /* two quick taps do not zoom */
 }
 dialog.menu-list::backdrop { background: rgb(0 0 0 / 0.15); }
-.menu-list .stack { gap: 0.25rem; }
-.menu-list button { background: none; border: 0; text-align: left; overflow-wrap: anywhere; }
+/* No gap: each place in the list belongs to one entry (MENU-2). */
+.menu-list .stack { gap: 0; }
+.menu-list button { min-height: 3.25rem; background: none; border: 0; text-align: left; overflow-wrap: anywhere; }
 .stack > p { margin: 0; }

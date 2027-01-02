@@ -3,6 +3,7 @@ tested in test_login.py, which opens each of them through the menu.
 """
 
 import zlib
+from itertools import pairwise
 
 import pytest
 from playwright.sync_api import FloatRect, Locator, Page, expect
@@ -206,6 +207,31 @@ def test_menu_2_the_list_stays_on_the_screen_when_it_is_turned_or_text_is_large(
     expect(button(app, "Überall abmelden")).to_be_in_viewport(ratio=1)
 
 
+def test_menu_2_the_list_stays_on_the_page_when_zoomed(
+    app: Page, browser_name: str
+) -> None:
+    if browser_name != "chromium":
+        pytest.skip("Only Chromium can be zoomed from a test.")
+    app.set_viewport_size({"width": 393, "height": 700})
+    expect(symbol(app)).to_be_visible()
+    zoom = app.context.new_cdp_session(app)
+    zoom.send("Emulation.setPageScaleFactor", {"pageScaleFactor": 2})
+    # With the keyboard, which moves the zoomed view to the symbol.
+    symbol(app).press("Enter")
+    expect(menu(app)).to_be_visible()
+    assert app.evaluate("visualViewport.scale === 2 && visualViewport.offsetLeft > 0")
+
+    # Places in the page, not in the zoomed view.
+    right, symbol_right, width = app.evaluate(
+        """() => [
+            document.querySelector('.menu-list').getBoundingClientRect().right,
+            document.querySelector('.menu').getBoundingClientRect().right,
+            document.documentElement.clientWidth,
+        ]"""
+    )
+    assert abs(right - min(symbol_right, width - 12)) < 1
+
+
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_menu_2_the_page_behind_gets_only_a_little_darker(
     app: Page, scheme: str
@@ -248,20 +274,24 @@ def test_menu_3_a_tap_beside_closes_and_presses_nothing_behind(app: Page) -> Non
     expect(app.get_by_label("Neuer Name")).to_be_visible()
 
 
+def test_menu_2_there_is_no_gap_between_the_entries(app: Page) -> None:
+    open_menu(app)
+    boxes = [box(button(app, name)) for name in ENTRIES]
+    for above, below in pairwise(boxes):
+        assert abs(above["y"] + above["height"] - below["y"]) < 0.1
+
+
 def test_menu_3_a_tap_inside_the_list_does_not_close_it(app: Page) -> None:
     keep_logged_in(app)
     open_menu(app)
     listed = box(menu(app))
-    first, second = box(button(app, ENTRIES[0])), box(button(app, ENTRIES[1]))
     height = listed["y"] + listed["height"] / 2
-    between = (first["y"] + first["height"] + second["y"]) / 2
-    assert between > first["y"] + first["height"]
     # With the mouse, which hits the exact point: a phone may move the tap of a
     # finger there to the entry next to it.
     for point in (
         (listed["x"] + 0.5, height),  # the border
         (listed["x"] + 2, height),  # the padding
-        (middle(menu(app))[0], between),
+        (middle(menu(app))[0], listed["y"] + 2),  # above the first entry
     ):
         app.mouse.click(*point)
         expect(menu(app)).to_be_visible()
