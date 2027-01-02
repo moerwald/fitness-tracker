@@ -1,6 +1,6 @@
 # Plan 0014: The history in steps of 10
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Specification:** TRAINING-22 and TRAINING-23 in [0001-training.spec.md](../specs/0001-training.spec.md)
 
 ## Goal

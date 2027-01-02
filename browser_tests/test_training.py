@@ -149,7 +149,8 @@ def workouts_url(page: Page, name: str) -> str:
 
 
 def stored(page: Page, name: str) -> list[dict[str, Any]]:
-    workouts: list[dict[str, Any]] = page.request.get(workouts_url(page, name)).json()
+    history = page.request.get(workouts_url(page, name)).json()
+    workouts: list[dict[str, Any]] = history["workouts"]
     return workouts
 
 

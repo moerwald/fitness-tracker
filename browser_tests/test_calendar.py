@@ -818,7 +818,8 @@ def delete_workouts(page: Page, name: str) -> None:
     """Another device deletes all workouts of the exercise, which stays."""
     exercises = page.request.get("/api/exercises").json()
     [found] = [e["id"] for e in exercises if e["name"] == name]
-    for workout in page.request.get(f"/api/exercises/{found}/workouts").json():
+    history = page.request.get(f"/api/exercises/{found}/workouts").json()
+    for workout in history["workouts"]:
         url = f"/api/workouts/{workout['id']}"
         assert page.request.delete(url, data={"shown": workout}).ok
 

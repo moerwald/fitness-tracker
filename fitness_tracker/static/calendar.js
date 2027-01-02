@@ -162,7 +162,7 @@ export function createCalendar() {
       tracker.run(async () => {
         tracker.showTab('training');
         // reload() too: the workout or the exercise may be from another device.
-        await (another ? tracker.show(exerciseId) : tracker.reload());
+        await (another ? tracker.show(exerciseId, [id]) : tracker.reload({ downTo: [id] }));
         // A failed load and a deleted exercise have their own message.
         if (!tracker.loaded) return;
         if (!tracker.workouts.some((workout) => workout.id === id)) {

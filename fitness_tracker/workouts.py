@@ -1,14 +1,16 @@
+import json
 import math
 import sqlite3
 import sys
 from collections.abc import Callable
+from datetime import date
 from typing import Annotated, Any, cast
 
-from fastapi import Response
-from pydantic import BeforeValidator, model_validator
+from fastapi import Query, Response
+from pydantic import AfterValidator, BeforeValidator, Field, model_validator
 
 from fitness_tracker.db import start_writing
-from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
+from fitness_tracker.dependencies import MAX_ID, Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
 from fitness_tracker.exercises import require_exercise
 from fitness_tracker.routing import feature_router, send_server_time
@@ -26,6 +28,9 @@ MAX_WEIGHT = 1000
 MAX_REPS = 1000
 MAX_SETS = 50  # also in static/form.js
 MAX_FORM_ID_LENGTH = 100
+HISTORY_STEP = 10  # also in static/tracker.js
+MAX_HISTORY_LIMIT = 100_000  # far more than one exercise gets in a lifetime
+MAX_DOWN_TO = 10  # the page names two at most
 
 
 def _check_weight(value: object) -> float:
@@ -168,6 +173,13 @@ class Template(Model):
     sets: list[SetOut]
 
 
+class History(Model):
+    """Newest workouts first. `older` counts those that come after the last one."""
+
+    workouts: list[Workout]
+    older: int
+
+
 class ChangedError(Error):
     id: int
 
@@ -181,21 +193,65 @@ def _not_found() -> ApiError:
     return ApiError("Dieses Training gibt es nicht mehr.", 404)
 
 
-def _history(conn: sqlite3.Connection, exercise_id: int) -> list[Workout]:
-    """All workouts of an exercise, newest day first, then logged last first."""
+# Where a history stands: after the workout with this day and id.
+type Position = tuple[str, int]
+
+_NEWEST: Position = ("9999-99-99", MAX_ID)  # every workout comes after this
+
+
+def _page(
+    conn: sqlite3.Connection, exercise_id: int, limit: int, after: Position = _NEWEST
+) -> list[Workout]:
+    """Up to `limit` workouts, newest day first, then logged last first."""
+    # The inner SELECT picks the workouts: a LIMIT after the join would count sets.
     rows = conn.execute(
         """
-        SELECT workout.id, day, note, weight, reps
-        FROM workout JOIN workout_set ON workout_id = workout.id
-        WHERE exercise_id = ?
-        ORDER BY day DESC, workout.id DESC, position
+        SELECT page.id, day, note, weight, reps
+        FROM (SELECT id, day, note
+              FROM workout
+              WHERE exercise_id = ? AND (day, id) < (?, ?)
+              ORDER BY day DESC, id DESC
+              LIMIT ?) AS page
+        JOIN workout_set ON workout_id = page.id
+        ORDER BY day DESC, page.id DESC, position
         """,
-        (exercise_id,),
+        (exercise_id, *after, limit),
     ).fetchall()  # see exercises.list_exercises
     return group_workouts(
         rows,
         lambda row: Workout(id=row["id"], date=row["day"], note=row["note"], sets=[]),
     )
+
+
+def _count_older(conn: sqlite3.Connection, exercise_id: int, position: Position) -> int:
+    row = conn.execute(
+        "SELECT count(*) FROM workout WHERE exercise_id = ? AND (day, id) < (?, ?)",
+        (exercise_id, *position),
+    ).fetchone()
+    count: int = row[0]
+    return count
+
+
+def _count_down_to(
+    conn: sqlite3.Connection, exercise_id: int, after: Position, ids: list[int]
+) -> int:
+    """How many workouts there are down to the oldest of these ids. Ids of no
+    workout of this exercise count for nothing."""
+    row = conn.execute(
+        """
+        SELECT count(*) FROM workout
+        WHERE exercise_id = :exercise AND (day, id) < (:day, :id)
+            AND (day, id) >= (SELECT day, id FROM workout
+                              WHERE exercise_id = :exercise
+                                  AND id IN (SELECT value FROM json_each(:ids))
+                              ORDER BY day, id
+                              LIMIT 1)
+        """,
+        {"exercise": exercise_id, "day": after[0], "id": after[1]}
+        | {"ids": json.dumps(ids)},
+    ).fetchone()
+    count: int = row[0]
+    return count
 
 
 def group_workouts[W: Workout](
@@ -269,11 +325,44 @@ def _insert_sets(conn: sqlite3.Connection, workout_id: int, sets: list[SetIn]) -
 router = feature_router()
 
 
+def _check_position_day(value: str) -> str:
+    if not is_stored_day(value):
+        raise ValueError
+    date.fromisoformat(value)  # raises ValueError for a day that does not exist
+    return value
+
+
 @router.get("/api/exercises/{exercise_id}/workouts")
-def list_workouts(exercise_id: Id, database: Database) -> list[Workout]:
+def list_workouts(
+    exercise_id: Id,
+    database: Database,
+    limit: Annotated[int, Query(ge=1, le=MAX_HISTORY_LIMIT)] = HISTORY_STEP,
+    before_day: Annotated[str | None, AfterValidator(_check_position_day)] = None,
+    before_id: Annotated[int | None, Query(ge=1, le=MAX_ID)] = None,
+    down_to: Annotated[
+        list[Annotated[int, Field(ge=1, le=MAX_ID)]] | None,
+        Query(max_length=MAX_DOWN_TO),
+    ] = None,
+) -> History:
+    """The newest workouts, or those after the workout at `before_day` and
+    `before_id`. `down_to`: workouts that must be among them."""
+    if before_day is None and before_id is None:
+        after = _NEWEST
+    elif before_day is not None and before_id is not None:
+        after = before_day, before_id
+    else:
+        raise ApiError(INVALID_REQUEST)
     with database() as conn:
+        conn.execute("BEGIN")  # one state of the database for all that is read
         require_exercise(conn, exercise_id)
-        return _history(conn, exercise_id)
+        if down_to:
+            limit = max(limit, _count_down_to(conn, exercise_id, after, down_to))
+        workouts = _page(conn, exercise_id, limit, after)
+        older = 0
+        if workouts:
+            last = workouts[-1]
+            older = _count_older(conn, exercise_id, (last.date, last.id))
+    return History(workouts=workouts, older=older)
 
 
 @router.get("/api/exercises/{exercise_id}/template")
@@ -283,9 +372,9 @@ def new_workout_template(
     """What the form for a new workout is filled with."""
     with database() as conn:
         require_exercise(conn, exercise_id)
-        workouts = _history(conn, exercise_id)
-    if workouts:
-        sets = workouts[0].sets
+        newest = _page(conn, exercise_id, 1)
+    if newest:
+        sets = newest[0].sets
     else:
         sets = [SetOut(weight=None, reps=15) for _ in range(3)]
     # The page follows midnight with this, whatever the phone's clock says.

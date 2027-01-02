@@ -11,8 +11,10 @@ from fastapi import Depends, Path, Request
 
 TIME_ZONE = "Europe/Berlin"
 
-# The upper limit is SQLite's largest integer.
-type Id = Annotated[int, Path(ge=1, le=2**63 - 1)]
+# SQLite's largest integer.
+MAX_ID = 2**63 - 1
+
+type Id = Annotated[int, Path(ge=1, le=MAX_ID)]
 
 type Connect = Callable[[], AbstractContextManager[sqlite3.Connection]]
 

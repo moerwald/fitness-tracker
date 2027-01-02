@@ -22,6 +22,9 @@ import { germanNumber } from './numbers.js';
 
 const TABS = /** @type {const} */ (['training', 'progress', 'calendar']);
 
+// How many workouts a step of the history has; also in workouts.py.
+const HISTORY_STEP = 10;
+
 /**
  * @param {Exercise} a
  * @param {Exercise} b
@@ -51,7 +54,11 @@ export function createTracker() {
     exercisesLoaded: false,
     selectedId: /** @type {number | null} */ (null),
     weightShown: false, // "Körpergewicht" is chosen in the tab "Fortschritt"
-    workouts: /** @type {Workout[]} */ ([]),
+    workouts: /** @type {Workout[]} */ ([]), // the newest of the selected exercise
+    older: 0, // how many more the server has
+    shownDepth: 0, // how many were shown: the list does not get shorter by itself
+    reloads: 0, // so that a step that a reload has overtaken is ignored
+    historyStep: HISTORY_STEP,
     loaded: false, // the history of the selected exercise
     loadError: '',
     form: /** @type {Form | null} */ (null),
@@ -144,10 +151,18 @@ export function createTracker() {
       }
     },
 
-    // Fetches the data again. It never throws, so that a failure here does not
-    // look like a failed save. An outdated form is then dropped.
-    async reload({ newForm = false } = {}) {
+    /**
+     * Fetches the data again. It never throws, so that a failure here does not
+     * look like a failed save. An outdated form is then dropped.
+     *
+     * @param {object} [options]
+     * @param {boolean} [options.newForm]
+     * @param {(number | null | undefined)[]} [options.downTo] Workouts that the
+     * history must reach, if they still exist.
+     */
+    async reload({ newForm = false, downTo = [] } = {}) {
       const isLatest = startReload();
+      this.reloads += 1;
       try {
         const exercises = await api.listExercises();
         if (!isLatest()) return;
@@ -160,12 +175,17 @@ export function createTracker() {
         }
         const { selectedId } = this;
         if (selectedId !== null) {
-          const [template, workouts] = await Promise.all([
+          // Also the workout of the form: "not in the list" means deleted.
+          const wanted = [this.form?.id, ...downTo].filter((id) => typeof id === 'number');
+          const limit = this.shownDepth > HISTORY_STEP ? this.shownDepth : undefined;
+          const [template, { workouts, older }] = await Promise.all([
             api.getTemplate(selectedId),
-            api.listWorkouts(selectedId),
+            api.listWorkouts(selectedId, { limit, downTo: [...new Set(wanted)] }),
           ]);
           if (!isLatest()) return;
           this.workouts = workouts;
+          this.older = older;
+          this.shownDepth = workouts.length;
           this.loaded = true;
           const id = this.form?.id;
           const gone = id && !workouts.some((workout) => workout.id === id);
@@ -186,6 +206,7 @@ export function createTracker() {
         if (!isLatest()) return;
         if (newForm) this.form = null;
         this.workouts = [];
+        this.older = 0;
         this.loaded = false;
         const { status, message } = /** @type {ApiError} */ (error);
         this.loadError = status === 401 ? '' : loadFailed(message);
@@ -222,17 +243,49 @@ export function createTracker() {
     clear(id) {
       this.selectedId = id;
       this.workouts = [];
+      this.older = 0;
+      this.shownDepth = 0;
       this.loaded = false;
       this.form = null;
       this.formError = '';
       this.renaming = null;
     },
 
-    /** @param {number | null} id */
-    async show(id) {
+    /**
+     * @param {number | null} id
+     * @param {number[]} [downTo] As in reload().
+     */
+    async show(id, downTo) {
       if (id !== null) this.weightShown = false;
       this.clear(id);
-      await this.reload();
+      await this.reload({ downTo });
+    },
+
+    // The next step of the history (TRAINING-22).
+    loadMore() {
+      this.run(async () => {
+        const { selectedId, reloads } = this;
+        const before = this.workouts.at(-1);
+        if (selectedId === null || !before) return;
+        const outdated = () => this.selectedId !== selectedId || this.reloads !== reloads;
+        let step;
+        try {
+          step = await api.listWorkouts(selectedId, { before });
+        } catch (error) {
+          if (outdated()) return;
+          throw error;
+        }
+        if (outdated()) return;
+        // The button may be gone now: the focus stays next to where it was.
+        const focused = document.activeElement?.id === 'history-more';
+        const shown = new Set(this.workouts.map(({ id }) => id));
+        this.workouts = [...this.workouts, ...step.workouts.filter(({ id }) => !shown.has(id))];
+        this.older = step.older;
+        this.shownDepth = this.workouts.length;
+        if (focused && !step.older) {
+          this.$nextTick(() => document.getElementById('history-count')?.focus({ preventScroll: true }));
+        }
+      });
     },
 
     retry() {
@@ -425,14 +478,19 @@ export function createTracker() {
       this.run(async () => {
         const form = /** @type {Form} */ (this.form);
         const { id, formId } = form;
+        let savedId = id;
         this.followDay(); // an untouched form is saved with the current day
         const workout = toWorkout(form);
         const exerciseId = /** @type {number} */ (this.selectedId);
         try {
-          await this.store(() => (id
-            ? this.overOwnChange(form.unanswered, /** @type {api.Template} */ (form.shown),
-              (shown) => api.changeWorkout(id, { ...workout, shown }))
-            : api.addWorkout(exerciseId, { ...workout, form_id: formId })));
+          await this.store(async () => {
+            if (id) {
+              await this.overOwnChange(form.unanswered, /** @type {api.Template} */ (form.shown),
+                (shown) => api.changeWorkout(id, { ...workout, shown }));
+            } else {
+              savedId = (await api.addWorkout(exerciseId, { ...workout, form_id: formId })).id;
+            }
+          });
         } catch (thrown) {
           const error = /** @type {ApiError} */ (thrown);
           // No answer: the change may be stored.
@@ -441,7 +499,8 @@ export function createTracker() {
           throw error;
         }
         this.notify(id ? 'Änderung gespeichert.' : 'Training gespeichert.');
-        await this.reload({ newForm: true });
+        // Down to it, also with an old date (TRAINING-23).
+        await this.reload({ newForm: true, downTo: [savedId] });
       }, (error) => {
         this.formError = error.message;
         // The form with the error is not on the screen.
@@ -487,7 +546,7 @@ export function createTracker() {
     async showStored(form, error) {
       const { workout, id } = error;
       form.frozen = true;
-      await this.reload();
+      await this.reload({ downTo: [workout?.id ?? id] });
       if (!this.loaded) return true;
       const stored = this.workouts.find((entry) => entry.id === (workout?.id ?? id));
       if (!stored) {
@@ -528,7 +587,7 @@ export function createTracker() {
         } catch (thrown) {
           // Changed on another device: show what is there now.
           if (/** @type {ApiError} */ (thrown).workout) {
-            await this.reload();
+            await this.reload({ downTo: [workout.id] });
             if (this.loaded && !this.workouts.some(({ id }) => id === workout.id)) {
               this.notify(edited && this.form === edited ? GONE_INPUT_KEPT : GONE, true);
               return;
