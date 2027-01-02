@@ -39,6 +39,16 @@ def test_host_18_publishes_only_main_and_only_after_all_checks() -> None:
     assert "docker build" not in publish  # the tested image, not another one
 
 
+def test_host_18_publish_checks_that_it_got_the_tested_file() -> None:
+    publish = jobs()["publish"]
+
+    assert "image: ${{ steps.image.outputs.sha256 }}" in jobs()["build"]
+    assert "sha256sum image.tar.gz" in jobs()["build"]
+    assert "SHA256: ${{ needs.build.outputs.image }}" in publish
+    check = publish.index('"$SHA256  image.tar.gz" | sha256sum --check')
+    assert check < publish.index("docker load")
+
+
 def test_host_18_only_publishing_may_write() -> None:
     assert "permissions:\n  contents: read\n" in PIPELINE.partition("\njobs:")[0]
     assert "write" not in PIPELINE.partition("\njobs:")[0]

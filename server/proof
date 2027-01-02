@@ -1,0 +1,10 @@
+--certificate-identity
+https://github.com/moerwald/fitness-tracker/.github/workflows/pipeline.yml@refs/heads/main
+--certificate-oidc-issuer
+https://token.actions.githubusercontent.com
+--certificate-github-workflow-repository
+moerwald/fitness-tracker
+--certificate-github-workflow-ref
+refs/heads/main
+--certificate-github-workflow-trigger
+push
