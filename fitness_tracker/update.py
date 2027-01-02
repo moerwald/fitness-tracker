@@ -563,7 +563,9 @@ def look_and_install(by_hand: bool) -> None:
         )
     docker("image", "tag", ref, new.ref)
     if new.id == old.id:
-        record(new, None)
+        # The same image under another digest. The one before it stays.
+        before = (_read("installed.json") or {}).get("previous")
+        record(new, Version(**before) if before else None)
         say("The newest version already runs.")
         return
     say(f"New version {new.build} ({new.revision[:7]})")

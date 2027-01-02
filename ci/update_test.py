@@ -375,7 +375,9 @@ def test_host_20_the_command_updates_a_server_of_part_2(server: Server) -> None:
 def run_command() -> tuple[int, str]:
     """fitness-tracker-update, with a folder in place of GitHub."""
     (WORK / "killed").unlink(missing_ok=True)
-    result = run("bash", str(REPO / "server/update.sh"))
+    # As on a server: the check of the new version takes any free port.
+    env = {"FITNESS_TRACKER_TRIAL_PORT": ""}
+    result = run("bash", str(REPO / "server/update.sh"), env=env)
     return result.returncode, result.stdout
 
 
@@ -610,9 +612,10 @@ def test_host_22_only_one_at_a_time(server: Server) -> None:
 
 
 def test_host_24_only_two_images_and_no_old_kept_data(server: Server) -> None:
-    publish("good")
-    code, output = server.update("night")
-    check(code == 0, output)
+    for _ in range(2):  # so that there is one older than the one before
+        publish("good")
+        code, output = server.update("night")
+        check(code == 0, output)
     installed = server.state("installed.json")
     keep = {installed[x]["id"] for x in ("current", "previous")}
     found = set()

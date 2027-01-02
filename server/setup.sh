@@ -317,7 +317,7 @@ set_up_backup() {
   if ! backup_configured; then
     cat <<'END'
 The backup needs: two buckets at Backblaze, a storage key, the public key of your
-key pair and a ping address (README, Backup).
+key pair and two ping addresses (README, Backup).
 END
     local answer
     printf '\nSet up the backup now? [yes/no] '

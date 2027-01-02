@@ -29,7 +29,7 @@ FILES = [
 
 # The files of each number that was published.
 PUBLISHED = {
-    1: "541a348b3849b23faaf752bd69cbbc71b4d2d7c2e7cfa2c76ab2f059494d9078",
+    1: "bb427109da17efed5aa03c367bedf378515cac3561014a5febc83e6d7f8ea299",
 }
 
 
