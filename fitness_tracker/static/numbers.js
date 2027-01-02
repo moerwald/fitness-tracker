@@ -14,6 +14,13 @@ export function toNumber(text, pattern) {
 }
 
 /**
+ * A number with decimals, such as a weight.
+ *
+ * @param {string} text
+ */
+export const toDecimal = (text) => toNumber(text, /^-?(\d+(\.\d*)?|\.\d+)$/);
+
+/**
  * German, and never "1.000" or "1e-7": a point is a decimal sign when typed.
  *
  * @param {number} number

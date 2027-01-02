@@ -5,7 +5,7 @@
 
 import * as api from './api.js';
 import { followDate, germanDate } from './dates.js';
-import { toNumber } from './numbers.js';
+import { toDecimal } from './numbers.js';
 
 /** @typedef {import('./api.js').BodyWeight} BodyWeight */
 /** @typedef {import('./api.js').ApiError} ApiError */
@@ -22,24 +22,11 @@ import { toNumber } from './numbers.js';
  */
 
 /**
- * What is used of the components around this one.
+ * The components around this one: the tracker, and of the progress component
+ * the values that are only there.
  *
- * @typedef {object} Around
- * @property {string} tab
- * @property {number | null} selectedId
- * @property {boolean} weightShown
- * @property {string} today
- * @property {boolean} outdated
- * @property {BodyWeight[]} weightHistory
- * @property {() => void} followDay
- * @property {() => Promise<boolean>} mayDrop
- * @property {(id: number) => Promise<void>} show
- * @property {(question: string, yes: string, no: string) => Promise<boolean>} ask
- * @property {(message: string, failed?: boolean) => void} notify
- * @property {() => void} ignoreTaps
- * @property {(action: () => Promise<void>, onError?: (error: ApiError) => void) => Promise<void>} run
- * @property {(change: () => Promise<unknown>) => Promise<void>} store
- * @property {() => boolean} weightInput
+ * @typedef {import('./tracker.js').Tracker
+ *   & Pick<ReturnType<typeof import('./progress.js').createProgress>, 'weightHistory' | 'outdated'>} Around
  */
 
 /**
@@ -54,9 +41,6 @@ function toDraft(entry, today, format) {
   return { id: entry?.id ?? null, date, filledDate: date, frozen: false, weight, filled: weight };
 }
 
-/** @param {string} text */
-const typed = (text) => toNumber(text, /^-?(\d+(\.\d*)?|\.\d+)$/);
-
 export function createWeight() {
   let seen = /** @type {unknown} */ (null); // the last list, for tend()
 
@@ -66,7 +50,7 @@ export function createWeight() {
     draft: /** @type {Draft | null} */ (null), // the form
     draftError: '',
 
-    /** @returns {Around & { germanNumber: (number: number) => string }} */
+    /** @returns {Around} */
     get around() {
       return /** @type {any} */ (this);
     },
@@ -79,7 +63,7 @@ export function createWeight() {
     /** @returns {boolean} Unsaved input. */
     get draftDirty() {
       const { draft } = this;
-      return draft !== null && (typed(draft.weight) !== typed(draft.filled) || draft.date !== draft.filledDate);
+      return draft !== null && (toDecimal(draft.weight) !== toDecimal(draft.filled) || draft.date !== draft.filledDate);
     },
 
     /** @param {BodyWeight | null} [entry] */
@@ -129,7 +113,7 @@ export function createWeight() {
      */
     rebase(draft, current) {
       const weight = this.around.germanNumber(current.weight);
-      if (typed(draft.weight) === typed(draft.filled)) draft.weight = weight;
+      if (toDecimal(draft.weight) === toDecimal(draft.filled)) draft.weight = weight;
       if (draft.date === draft.filledDate) draft.date = current.date;
       draft.filled = weight;
       draft.filledDate = current.date;
@@ -207,7 +191,7 @@ export function createWeight() {
               const entry = { date, weight, replaces };
               // Also without an answer the server may have saved it.
               around.outdated = true;
-              const seenValue = { shown_date: draft.filledDate, shown_weight: Number(typed(draft.filled)) };
+              const seenValue = { shown_date: draft.filledDate, shown_weight: Number(toDecimal(draft.filled)) };
               await (id ? api.changeBodyWeight(id, { ...entry, ...seenValue }) : api.addBodyWeight(entry));
             });
             break;

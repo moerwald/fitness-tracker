@@ -2,6 +2,7 @@
 // when a chart is needed for the first time.
 
 import { germanDate } from './dates.js';
+import { NO_CONNECTION } from './messages.js';
 
 /** @typedef {{ date: string, value: number }} PlotPoint */
 
@@ -21,7 +22,7 @@ export function loadLibrary() {
       clearTimeout(timer);
       script.remove();
       library = null;
-      reject({ message: 'Keine Verbindung zum Server.' });
+      reject({ message: NO_CONNECTION });
     };
     const timer = setTimeout(fail, LIBRARY_TIMEOUT);
     script.onload = () => {

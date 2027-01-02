@@ -3,6 +3,7 @@
 import * as api from './api.js';
 
 /** @typedef {import('./api.js').ApiError} ApiError */
+/** @typedef {import('./tracker.js').Tracker} Tracker */
 
 /**
  * 'unknown': the server has not answered yet, so nothing is shown. 'setup': no
@@ -12,31 +13,11 @@ import * as api from './api.js';
  * @typedef {'unknown' | 'in' | 'out' | 'setup' | 'leaving'} Access
  */
 
-/**
- * What is used of the rest of the tracker component.
- *
- * @typedef {ReturnType<typeof createLogin> & AlpineMagics & {
- *   busy: boolean,
- *   dirty: boolean,
- *   newName: string,
- *   renaming: string | null,
- *   selected: { name: string } | undefined,
- *   message: string,
- *   failed: boolean,
- *   ask: (question: string, yes: string, no: string) => Promise<boolean>,
- *   run: (action: () => Promise<void>, onError?: (error: ApiError) => void) => Promise<void>,
- *   reload: () => Promise<void>,
- *   notify: (message: string, failed?: boolean) => void,
- *   ignoreTaps: () => void,
- *   closeDialogs: () => void,
- * }} Page
- */
-
 /** @param {unknown} component */
-const page = (component) => /** @type {Page} */ (component);
+const page = (component) => /** @type {Tracker} */ (component);
 
 // Nothing of this page stays, not in the chart and not for the back button.
-/** @param {Page} self */
+/** @param {Tracker} self */
 function leave(self) {
   self.access = 'leaving';
   location.replace('/');
