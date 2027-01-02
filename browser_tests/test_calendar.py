@@ -339,6 +339,56 @@ def test_training_23_old_workout_from_the_calendar_is_in_the_history(
     expect(app.get_by_text(GONE)).to_have_count(0)
 
 
+def old_workout_in_the_calendar(app: Page) -> None:
+    """The exercise is selected, and the calendar shows the day of a workout that
+    is beyond the first step of its history."""
+    name = exercise(app)
+    day = today() - timedelta(days=30)
+    log(app, name, day, 77)
+    for days_ago in range(15):
+        log(app, name, today() - timedelta(days=days_ago))
+    exercise_select(app).select_option(label=name)
+    expect(app.locator("#history-count")).to_have_text("10 von 16 Trainings")
+    open_calendar(app)
+    go_to(app, day)
+    day_button(app, day).click()
+
+
+def test_training_23_old_workout_is_in_the_history_after_loading_again(
+    app: Page,
+) -> None:
+    old_workout_in_the_calendar(app)
+    app.route("**/api/exercises/*/workouts*", lambda route: route.abort())
+    workouts(app).click()
+    expect(button(app, "Erneut laden")).to_be_visible()
+    app.unroute("**/api/exercises/*/workouts*")
+
+    button(app, "Erneut laden").click()
+
+    expect(app.locator("#history-count")).to_have_text("16 von 16 Trainings")
+
+
+def test_calendar_6_reload_that_is_overtaken_waits_for_the_newer(app: Page) -> None:
+    old_workout_in_the_calendar(app)
+    url = "**/api/exercises/*/workouts*"
+    first = hold(app, url)
+    workouts(app).click()
+    overtaken = first_held(app, first)
+    second = hold(app, url)
+    app.evaluate("() => { Alpine.$data(document.querySelector('main')).reload() }")
+    newer = first_held(app, second)
+
+    with app.expect_response(url) as response:
+        overtaken.continue_()
+    response.value.finished()
+    settle(app)
+    newer.continue_()
+
+    history = app.locator("#panel-training").get_by_role("article")
+    expect(history.filter(has_text="77 kg")).to_be_in_viewport()
+    expect(app.get_by_text(GONE)).to_have_count(0)
+
+
 def test_calendar_6_tap_opens_the_workout_in_the_history(app: Page) -> None:
     name, other = exercise(app), exercise(app)
     day = today() - timedelta(days=30)

@@ -827,3 +827,70 @@ def test_device_1_form_that_has_created_an_old_workout(app: Page) -> None:
     expect(form_message(app)).to_contain_text("schon mit anderen Werten")
     expect(app.get_by_role("heading", name="Training ändern")).to_be_visible()
     expect_history(app, 26, 26)
+
+
+HISTORY = re.compile(r"/workouts(\?(?!before_day=).*)?$")  # not the next step
+
+
+def fail_to_load(page: Page) -> None:
+    """The history cannot be loaded, but what is sent arrives."""
+    page.route(
+        HISTORY,
+        lambda route: (
+            route.abort() if route.request.method == "GET" else route.continue_()
+        ),
+    )
+
+
+def reload_in_the_background(page: Page) -> None:
+    """As after a login while an action still runs: nothing is disabled."""
+    page.evaluate("() => { Alpine.$data(document.querySelector('main')).reload() }")
+
+
+def test_training_23_old_date_is_shown_after_loading_again(app: Page) -> None:
+    many(app, 25)
+    set_date(app, 200)
+    app.get_by_label("Gewicht (kg)").fill("300")
+    fail_to_load(app)
+    button(app, "Training speichern").click()
+    expect(button(app, "Erneut laden")).to_be_visible()
+    app.unroute(HISTORY)
+
+    button(app, "Erneut laden").click()
+
+    expect_history(app, 26, 26)
+
+
+def test_training_22_step_during_a_reload_is_ignored(app: Page) -> None:
+    many(app, 25)
+    held = hold(app, HISTORY)
+    reload_in_the_background(app)
+    reloading = first_held(app, held)
+
+    with app.expect_response(STEPS) as step:
+        more(app).click()
+    step.value.finished()
+    expect(more(app)).not_to_have_attribute("aria-disabled", "true")
+
+    expect_history(app, 10, 25)
+    reloading.continue_()
+    expect_history(app, 10, 25)
+
+
+def test_device_3_workout_opened_during_a_reload_is_not_taken_for_deleted(
+    app: Page,
+) -> None:
+    name = many(app, 25)
+    held = hold(app, HISTORY)
+    reload_in_the_background(app)
+    reloading = first_held(app, held)
+    open_to_change(app, 9)
+    app.get_by_label("Notiz (optional)").fill("meins")
+    log_elsewhere(app, name, 0, 201)  # it is not in the answer
+
+    reloading.continue_()
+
+    expect(number_of_workouts(app)).to_have_text("10 von 26 Trainings")
+    expect(app.get_by_role("heading", name="Training ändern")).to_be_visible()
+    expect(app.get_by_label("Notiz (optional)")).to_have_value("meins")
+    expect(app.get_by_text(GONE_INPUT)).to_have_count(0)
