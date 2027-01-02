@@ -107,6 +107,7 @@ A backup is one encrypted file with the whole database. It goes to the storage o
 ### HOST-14: How long they are kept (User)
 
 - The storage keeps one backup for each of the last 30 days and one for each of the last 12 months.
+- A backup without any workout and body weight does not count as the backup of a month.
 - The storage deletes old backups by itself. The server can only add backups: somebody who has broken into the server cannot delete or change the old ones. (Proposal)
 
 ## When something goes wrong

@@ -1,6 +1,6 @@
 # ADR 0009: Encrypted backups with age, kept by Object Lock
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-01
 
 ## Context
