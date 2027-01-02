@@ -158,7 +158,7 @@ In Docker the file is on the volume `fitness-tracker_data`, separate from the `d
 
 Every night at 01:15 UTC the server takes a copy of the database from the running app, checks it, encrypts it with [age](https://age-encryption.org) and sends it to [Backblaze B2](https://www.backblaze.com/cloud-storage). Then it reports OK to [Healthchecks.io](https://healthchecks.io), which sends an e-mail when no OK comes. A server that was off makes the backup when it is on again. If the app is down at night, there is no backup, and the e-mail comes.
 
-The storage keeps every daily backup for 30 days and the first backup of each month for 12 months. The server has only the public key, so it cannot read them. Its storage key cannot delete them, and Object Lock keeps them also against hiding and overwriting. How and why: [ADR 0009](docs/adr/0009-backup.adr.md).
+The storage keeps every daily backup for 30 days, and for 12 months the first backup of each month that holds a workout or a body weight. The server has only the public key, so it cannot read them. Its storage key cannot delete them, and Object Lock keeps them also against hiding and overwriting. How and why: [ADR 0009](docs/adr/0009-backup.adr.md).
 
 ### 1. Accounts
 
@@ -266,7 +266,7 @@ Delete the kept files after about a week: they also hold the hashes of the passw
 
 ### Check the backup
 
-Do this once, after the setup:
+Do this once, after the setup. Enter a workout or a body weight first: a backup of the empty app is not stored in the monthly bucket.
 
 - [ ] `fitness-tracker-backup` ends with "The backup is done.", and the check on Healthchecks.io is green.
 - [ ] Backblaze, both buckets: the file is there and has a lock date. The lifecycle rules are as in the table.

@@ -136,6 +136,18 @@ def checked(data: bytes) -> Iterator[sqlite3.Connection]:
         yield conn
 
 
+def has_entries(data: bytes) -> bool:
+    """Whether somebody has logged a workout or a body weight. Exercises alone
+    do not count (HOST-14)."""
+    with checked(data) as conn:
+        tables = {name for (name,) in conn.execute("SELECT name FROM sqlite_master")}
+        return any(
+            conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+            for table in ("workout", "body_weight")
+            if table in tables
+        )
+
+
 def remove_unfinished(path: Path) -> None:
     for file in path.parent.glob(f"{path.name}*{UNFINISHED}"):
         file.unlink(missing_ok=True)

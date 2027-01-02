@@ -256,12 +256,23 @@ def make_backup(
     config: Config, storage: Storage, data: bytes, moment: datetime
 ) -> None:
     """One file for today, and one for this month if it has none yet: a failed
-    night is made up by the next one (HOST-14)."""
+    night is made up by the next one. Empty data is never the one of a month
+    (HOST-14)."""
     encrypted = encrypt(data, config.public_key)
     name = f"{PREFIX}{moment.strftime(STAMP)}{SUFFIX}"
     _store(storage, config.daily_bucket, name, encrypted, moment + DAILY_LOCK)
+    if not database_file.has_entries(data):
+        print(
+            "Nothing stored for the month: there is no workout and no body weight"
+            " yet. The next backup with one makes it."
+        )
+        return
     bucket = config.monthly_bucket
     for old in storage.versions(bucket, name[:MONTH]):
+        # The name alone could be that of a file that was uploaded long ago,
+        # to keep this month without one.
+        if f"{old.uploaded.astimezone(UTC):%Y-%m}" != f"{moment:%Y-%m}":
+            continue
         left = moment + MONTHLY_LOCK_LEFT
         try:
             if _locked_until(storage, bucket, old.name, old.version_id, left):

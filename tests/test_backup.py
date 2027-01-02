@@ -2,6 +2,7 @@
 age and the image, is tested by ci/backup_test.py (HOST-17), the setup on a
 server by ci/server_test.py."""
 
+import functools
 import http.server
 import json
 import os
@@ -9,6 +10,7 @@ import signal
 import sqlite3
 import stat
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Iterator
@@ -159,6 +161,23 @@ def test_host_12_the_check_finds_a_damaged_page(tmp_path: Path) -> None:
 # HOST-14: how long they are kept.
 
 
+@functools.cache
+def app_data(*entries: str) -> bytes:
+    """The database of an app with these things in it."""
+    statements = {
+        "an exercise": "INSERT INTO exercise VALUES (1, 'Latzug', 'latzug')",
+        "a workout": "INSERT INTO workout VALUES (1, 1, '2027-01-01', '', NULL)",
+        "a body weight": "INSERT INTO body_weight VALUES (1, '2027-01-01', 80)",
+    }
+    with tempfile.TemporaryDirectory() as folder:
+        path = database(Path(folder) / "app.db")
+        with db.connect(path) as conn:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            for entry in entries:
+                conn.execute(statements[entry])
+        return database_file.snapshot(path)
+
+
 class Shelf(s3.Storage):
     """A storage in memory that locks like the buckets of README."""
 
@@ -186,10 +205,10 @@ class Shelf(s3.Storage):
     def locked_until(self, bucket: str, name: str, version_id: str) -> datetime | None:
         return self.files[int(version_id)][2]
 
-    def night(self, *when: int) -> None:
+    def night(self, *when: int, data: bytes | None = None) -> None:
         self.moment = datetime(*when, tzinfo=UTC)  # type: ignore[misc, arg-type]
         config = backup.Config("", "daily", "monthly", "id", "key")
-        backup.make_backup(config, self, b"data", self.moment)
+        backup.make_backup(config, self, data or app_data("a body weight"), self.moment)
 
     def stored(self, bucket: str) -> list[str]:
         """The days of the backups."""
@@ -254,6 +273,76 @@ def test_host_14_an_unlocked_monthly_file_does_not_count_for_its_month() -> None
     shelf.night(2027, 1, 2, 1, 15)
 
     assert shelf.stored("monthly") == ["2027-01-01", "2027-01-02"]
+
+
+@pytest.mark.usefixtures("unencrypted")
+@pytest.mark.parametrize("entries", [(), ("an exercise",)])
+def test_host_14_an_empty_backup_is_not_the_one_of_a_month(
+    entries: tuple[str, ...], capsys: pytest.CaptureFixture[str]
+) -> None:
+    shelf = Shelf()
+
+    shelf.night(2027, 1, 1, 1, 15, data=app_data(*entries))
+
+    assert shelf.stored("daily") == ["2027-01-01"]
+    assert shelf.stored("monthly") == []
+    assert "no workout and no body weight" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("unencrypted")
+@pytest.mark.parametrize("entries", [("a body weight",), ("an exercise", "a workout")])
+def test_host_14_a_workout_or_a_body_weight_is_enough_for_the_month(
+    entries: tuple[str, ...],
+) -> None:
+    shelf = Shelf()
+
+    shelf.night(2027, 1, 1, 1, 15, data=app_data(*entries))
+
+    assert shelf.stored("monthly") == ["2027-01-01"]
+
+
+@pytest.mark.usefixtures("unencrypted")
+def test_host_14_the_next_backup_with_data_makes_up_the_one_of_the_month() -> None:
+    shelf = Shelf()
+    shelf.night(2027, 1, 1, 1, 15, data=app_data())
+
+    shelf.night(2027, 1, 2, 1, 15)
+
+    assert shelf.stored("monthly") == ["2027-01-02"]
+
+
+@pytest.mark.usefixtures("unencrypted")
+def test_host_14_a_file_uploaded_early_under_the_name_of_a_month_does_not_count() -> (
+    None
+):
+    shelf = Shelf()
+    # Uploaded in January, named for March, and locked long enough.
+    shelf.moment = datetime(2027, 1, 20, tzinfo=UTC)
+    shelf.put("monthly", "fitness-tracker-2027-03-01T000000Z.db.age", b"")
+
+    shelf.night(2027, 3, 1, 1, 15)
+
+    assert shelf.stored("monthly") == ["2027-03-01", "2027-03-01"]
+
+
+class Late(Shelf):
+    """The storage notes each upload a minute after the backup began."""
+
+    def put(self, bucket: str, name: str, data: bytes) -> str:
+        number = super().put(bucket, name, data)
+        self.uploaded[-1] += timedelta(minutes=1)
+        return number
+
+
+@pytest.mark.usefixtures("unencrypted")
+def test_host_14_a_backup_across_midnight_is_not_the_one_of_the_new_month() -> None:
+    shelf = Late()
+
+    shelf.night(2027, 1, 31, 23, 59, 30)  # noted by the storage on 1 February
+    shelf.night(2027, 2, 1, 1, 15)
+    shelf.night(2027, 2, 2, 1, 15)
+
+    assert shelf.stored("monthly") == ["2027-01-31", "2027-02-01"]
 
 
 def test_host_14_the_command_cannot_delete() -> None:
@@ -453,6 +542,21 @@ def test_host_13_only_the_owner_can_read_the_configuration(
     assert stat.S_IMODE(file.stat().st_mode) == 0o600
     assert stat.S_IMODE(file.parent.stat().st_mode) == 0o700
     assert json.loads(file.read_text())["application_key"] == "key"
+
+
+def test_host_14_an_empty_backup_is_a_success(
+    service: Service, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configured(tmp_path, monkeypatch, service.url)
+    shelf = Shelf()
+    shelf.moment = datetime.now(UTC)
+    monkeypatch.setattr(backup.Config, "storage", lambda _config: shelf)
+    monkeypatch.setattr(backup, "encrypt", lambda data, _key: data)
+    monkeypatch.setattr(backup, "snapshot", lambda _docker: app_data())
+
+    backup.now(False)
+
+    assert service.requests == [("GET", "/ok", b"")]
 
 
 # HOST-16: put a backup back.

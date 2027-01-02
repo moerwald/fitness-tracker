@@ -1013,7 +1013,9 @@ class Backup(Server):
         self.addCleanup(self.service.shutdown)
         script = (
             "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]);"
-            "from fitness_tracker import db; db.migrate(Path(sys.argv[2]))"
+            "from fitness_tracker import db; db.migrate(Path(sys.argv[2]));\n"
+            "with db.connect(Path(sys.argv[2])) as conn:\n"
+            "    conn.execute(\"INSERT INTO body_weight VALUES (1, '2027-01-01', 80)\")"
         )
         database = str(FAKE / "database")
         result = run("python3", "-B", "-c", script, str(REPO), database)
