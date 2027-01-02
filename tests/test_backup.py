@@ -24,6 +24,7 @@ from helpers import PASSPHRASE, Clock, add_exercise, history, log
 
 from fitness_tracker import backup, database_file, db, passwords, s3
 from fitness_tracker.app import create_app
+from fitness_tracker.time_limit import time_limit
 
 OTHER_PHRASE = "Kniebeuge am Morgen 34"
 
@@ -544,6 +545,60 @@ def test_host_13_only_the_owner_can_read_the_configuration(
     assert json.loads(file.read_text())["application_key"] == "key"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot sync a folder")
+def test_host_13_the_configuration_is_on_the_disk_when_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synced: list[int] = []
+    fsync = os.fsync
+
+    def note(handle: int) -> None:
+        synced.append(os.fstat(handle).st_ino)
+        fsync(handle)
+
+    monkeypatch.setattr(os, "fsync", note)
+
+    configured(tmp_path, monkeypatch, "http://127.0.0.1:1")
+
+    file = tmp_path / "etc" / "backup.json"
+    assert synced == [file.stat().st_ino, file.parent.stat().st_ino]
+
+
+@pytest.mark.parametrize("hidden", [False, True], ids=["visible", "hidden"])
+def test_host_16_input_that_is_not_utf_8_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hidden: bool
+) -> None:
+    configured(tmp_path, monkeypatch, "http://127.0.0.1:1")
+    file = tmp_path / "etc" / "backup.json"
+    before = file.read_bytes()
+    # As Python passes on bytes that are not UTF-8. Enter keeps a stored value.
+    wrong = "\udcff"
+    monkeypatch.setattr("builtins.input", lambda _prompt: "" if hidden else wrong)
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: wrong)
+    monkeypatch.setattr(sys, "argv", ["backup", "configure"])
+
+    with pytest.raises(SystemExit) as end:
+        backup.main()
+
+    assert end.value.code == "The input is not valid UTF-8. Nothing changed."
+    assert file.read_bytes() == before
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="only on a server")
+def test_host_15_the_time_limit_puts_the_earlier_handler_back() -> None:
+    def earlier(*_: object) -> None:
+        pass
+
+    original = signal.signal(signal.SIGALRM, earlier)
+    try:
+        with time_limit(60, TimeoutError):
+            pass
+
+        assert signal.getsignal(signal.SIGALRM) is earlier
+    finally:
+        signal.signal(signal.SIGALRM, original)
+
+
 def test_host_14_an_empty_backup_is_a_success(
     service: Service, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -748,6 +803,20 @@ def test_host_16_an_interruption_leaves_the_data_and_no_readable_rest(
     # The next backup removes the half written file, and so does a restore.
     database_file.snapshot(target)
     assert {x.name for x in tmp_path.glob("app.db*")} == {"app.db"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="rights of files")
+def test_host_8_a_left_over_file_does_not_open_the_database_to_others(
+    tmp_path: Path,
+) -> None:
+    left = tmp_path / f"app.db{database_file.UNFINISHED}"
+    left.write_bytes(b"half")
+    left.chmod(0o666)
+
+    database_file._write(tmp_path / "app.db", b"whole")
+
+    assert (tmp_path / "app.db").read_bytes() == b"whole"
+    assert stat.S_IMODE((tmp_path / "app.db").stat().st_mode) == 0o600
 
 
 def test_host_16_half_a_transfer_is_not_used(tmp_path: Path, old_backup: bytes) -> None:

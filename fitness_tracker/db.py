@@ -7,6 +7,10 @@ from pathlib import Path
 
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data" / "fitness-tracker.db"
 
+# The files SQLite puts next to a database. Left from another one, SQLite would
+# apply them to a new database and destroy it.
+SIDE_FILES = ("-journal", "-wal", "-shm")
+
 # One entry per schema version. Never edit a released entry, append a new one.
 MIGRATIONS = [
     (
@@ -86,7 +90,7 @@ def make_private(path: Path) -> None:
     # locks that SQLite holds on it in this process.
     with suppress(FileExistsError):
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-    for suffix in ("", "-journal", "-wal", "-shm"):
+    for suffix in ("", *SIDE_FILES):
         file = path.with_name(path.name + suffix)
         with suppress(FileNotFoundError):
             if file.stat().st_mode & 0o077:
@@ -107,11 +111,17 @@ def start_writing(conn: sqlite3.Connection) -> None:
     conn.execute("BEGIN IMMEDIATE")
 
 
+def schema_version(conn: sqlite3.Connection) -> int:
+    """How many entries of MIGRATIONS the database has had."""
+    version: int = conn.execute("PRAGMA user_version").fetchone()[0]
+    return version
+
+
 def upgrade(conn: sqlite3.Connection, name: str) -> None:
     """Brings an open database to the schema of this version, also a backup that
     is put back. `conn` must be in autocommit mode (isolation_level=None)."""
     start_writing(conn)
-    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    version = schema_version(conn)
     if version > len(MIGRATIONS):
         raise RuntimeError(f"{name} has schema version {version}, too new")
     for number, statements in enumerate(MIGRATIONS[version:], version + 1):
