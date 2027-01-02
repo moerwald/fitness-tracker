@@ -22,14 +22,17 @@ FILES = [
     "fitness_tracker/backup.py",
     "fitness_tracker/database_file.py",
     "fitness_tracker/db.py",
+    "fitness_tracker/files.py",
     "fitness_tracker/s3.py",
+    "fitness_tracker/terminal.py",
+    "fitness_tracker/time_limit.py",
     "fitness_tracker/update.py",
     "fitness_tracker/update_data.py",
 ]
 
 # The files of each number that was published.
 PUBLISHED = {
-    1: "b6e8577caa666f7909d17986cee20fa3dc02f4c264b031f9817dd10bee84babb",
+    1: "5b346adaa667ee01d172f3cefd010c14d83667e01bac71dca50603e92d6fef12",
 }
 
 

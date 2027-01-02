@@ -15,26 +15,24 @@ only root can read. They are never arguments and never printed, and neither is
 the secret key of the backups, which is never written to a file.
 """
 
-import getpass
 import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import urllib.request
-import warnings
-from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fitness_tracker import database_file, db
+from fitness_tracker import database_file, db, files
 from fitness_tracker.s3 import Storage, StorageError, Version, open_url, with_retries
+from fitness_tracker.terminal import hidden_input
+from fitness_tracker.time_limit import time_limit
 
 PROJECT = Path(__file__).resolve().parent.parent
 CONFIG = "/etc/fitness-tracker/backup.json"
@@ -110,12 +108,11 @@ def load_config() -> Config | None:
 def save_config(config: Config) -> None:
     path = config_path()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    unfinished = path.with_name(path.name + ".new")
-    unfinished.unlink(missing_ok=True)
-    handle = os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with open(handle, "w", encoding="utf-8") as file:
-        json.dump(asdict(config), file, indent=2)
-    os.replace(unfinished, path)
+    text = json.dumps(asdict(config), indent=2)
+    files.write_whole(path, text, unfinished_suffix=".new")
+    # It is saved now. A folder that cannot be synced is no reason to fail.
+    with suppress(OSError):
+        files.sync_folder(path.parent)
 
 
 # The app.
@@ -289,31 +286,13 @@ def make_backup(
     _store(storage, bucket, name, encrypted, moment + MONTHLY_LOCK)
 
 
-@contextmanager
-def time_limit(seconds: int) -> Iterator[None]:
-    if not hasattr(signal, "SIGALRM"):  # Windows
-        yield
-        return
-
-    def stop(*_: object) -> None:
-        raise TimeLimit
-
-    before = signal.signal(signal.SIGALRM, stop)
-    signal.alarm(seconds)
-    try:
-        yield
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, before)
-
-
 def now(docker: bool) -> None:
     config = load_config()
     if config is None:
         sys.exit(NOT_CONFIGURED)
     problem = ""
     try:
-        with time_limit(LIMIT_SECONDS):
+        with time_limit(LIMIT_SECONDS, TimeLimit):
             data = snapshot(docker)
             make_backup(config, config.storage(), data, datetime.now(UTC))
     except (BackupError, StorageError, database_file.Refused) as error:
@@ -343,19 +322,13 @@ def _input(prompt: str) -> str:
         return input(prompt).strip()
     except (EOFError, KeyboardInterrupt):
         sys.exit("\nNothing changed.")
+    except UnicodeDecodeError:
+        sys.exit("The input is not valid UTF-8. Nothing changed.")
 
 
 def _hidden(prompt: str) -> str:
     """Typed without being shown."""
-    with warnings.catch_warnings():
-        # Without a terminal, getpass would show what is typed.
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        try:
-            return getpass.getpass(prompt).strip()
-        except getpass.GetPassWarning:
-            sys.exit("No terminal, so the input would be visible. Nothing changed.")
-        except (EOFError, KeyboardInterrupt):
-            sys.exit("\nNothing changed.")
+    return hidden_input(prompt, "input").strip()
 
 
 def ask_storage() -> Config:

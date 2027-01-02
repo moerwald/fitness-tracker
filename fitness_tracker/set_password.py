@@ -8,28 +8,17 @@ from the first line of standard input. It is never an argument, which would stay
 in the history and show in the list of processes.
 """
 
-import getpass
 import sqlite3
 import sys
-import warnings
 
 from fitness_tracker import db
 from fitness_tracker.passwords import MAX_LENGTH, normalised, set_password
+from fitness_tracker.terminal import hidden_input
 
 
 def _ask() -> str:
-    with warnings.catch_warnings():
-        # Without a terminal, getpass would show what is typed.
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        try:
-            first = getpass.getpass("New password: ")
-            second = getpass.getpass("The same again: ")
-        except getpass.GetPassWarning:
-            sys.exit("No terminal, so the password would be visible. Nothing changed.")
-        except (EOFError, KeyboardInterrupt):
-            sys.exit("\nNothing changed.")
-        except UnicodeDecodeError:
-            sys.exit("The password is not valid UTF-8. Nothing changed.")
+    first = hidden_input("New password: ", "password")
+    second = hidden_input("The same again: ", "password")
     if normalised(first) != normalised(second):
         sys.exit("The two inputs differ. Nothing changed.")
     return first

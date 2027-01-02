@@ -8,12 +8,13 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from fitness_tracker import update
+from fitness_tracker import db, files, update, update_data
 
 OLD = update.Version("app:id-old", "sha256:old", 1, at="2026-12-01T00:00:00+00:00")
 NEW = update.Version("app:id-new", "sha256:new", 2, "sha256:" + "a" * 64)
@@ -244,3 +245,56 @@ def test_host_23_only_a_commit_is_taken_as_revision(
     update.look_and_install(by_hand=False)
 
     assert [x.revision for x in taken] == [""]
+
+
+# update_data.py runs in the old image, so it has copies of its own.
+
+
+class Named(Exception):
+    """The name of the kept copy is known now."""
+
+
+def test_host_24_the_data_steps_delete_what_an_update_names(
+    folders: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names: list[str] = []
+
+    def data_step(image: str, *args: str) -> str:
+        if args[0] == "keep":
+            names.append(args[1])
+            raise Named
+        return "ok"
+
+    Docker(monkeypatch)
+    monkeypatch.setattr(update, "data_step", data_step)
+    with pytest.raises(Named):
+        update.switch(OLD, NEW)
+    kept = folders / names[0]
+    kept.touch()
+    monkeypatch.setattr(update_data, "FOLDER", folders)
+
+    # Older than "in a day from now".
+    update_data.clean(folders / "fitness-tracker.db", -1)
+
+    assert not kept.exists()
+
+
+def test_host_22_the_data_steps_use_the_same_time_stamp() -> None:
+    stamp = files.time_stamp()
+
+    read = datetime.strptime(stamp, update_data.STAMP)
+
+    assert read.strftime(update_data.STAMP) == stamp
+
+
+def test_host_22_going_back_removes_every_side_file(folders: Path) -> None:
+    database, kept = folders / "app.db", folders / "kept.db"
+    for path in (database, kept):
+        db.migrate(path)
+    sides = [database.with_name(database.name + x) for x in db.SIDE_FILES]
+    for side in sides:
+        side.touch()
+
+    update_data.restore(database, kept)
+
+    assert not [x for x in sides if x.exists()]

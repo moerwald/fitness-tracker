@@ -43,7 +43,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fitness_tracker import backup, db
+from fitness_tracker import backup, db, files
+from fitness_tracker.time_limit import time_limit
 
 PROJECT = Path(__file__).resolve().parent.parent
 
@@ -137,19 +138,8 @@ def describe(error: Exception) -> str:
 def _write(path: Path, text: str, mode: int = 0o600) -> None:
     """All or nothing, and on the disk when this returns."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    unfinished = path.with_name(path.name + ".new")
-    handle = os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with open(handle, "w", encoding="utf-8") as file:
-        os.fchmod(file.fileno(), mode)  # whatever the umask is
-        file.write(text)
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(unfinished, path)
-    folder = os.open(path.parent, os.O_RDONLY)
-    try:
-        os.fsync(folder)
-    finally:
-        os.close(folder)
+    files.write_whole(path, text, unfinished_suffix=".new", mode=mode, exact_mode=True)
+    files.sync_folder(path.parent)
 
 
 def _read(name: str) -> Any:
@@ -331,27 +321,12 @@ def _get(url: str, cookie: str = "") -> tuple[int, str]:
         return error.code, _body(error)
 
 
-@contextmanager
-def within(seconds: float) -> Iterator[None]:
-    """One limit for all of it: a timeout of a socket is only for one read."""
-
-    def late(*_: object) -> None:
-        raise TimeoutError
-
-    before = signal.signal(signal.SIGALRM, late)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
-    try:
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, before)
-
-
 def problem_of(url: str, token: str = "") -> str:
     """Why this is not a working app, or "". The page and its files, and, with a
     login of its own, what is read from the database. No password is needed."""
     try:
-        with within(ATTEMPT_SECONDS):
+        # One limit for all of it: a timeout of a socket is only for one read.
+        with time_limit(ATTEMPT_SECONDS, TimeoutError):
             status, page = _get(f"{url}/")
             if status != 200 or "Fitness-Tracker" not in page:
                 return f"the page answers {status}"
@@ -567,11 +542,10 @@ def switch(old: Version, new: Version) -> None:
     # Before the app is stopped.
     if data_step(old.ref, "room", str(FREE_BYTES)) != "ok":
         raise Failed("The disk is nearly full, so nothing was changed. See: df -h")
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     state: dict[str, Any] = {
         "old": asdict(old),
         "new": asdict(new),
-        "kept": f"fitness-tracker.db.before-update-{stamp}",
+        "kept": f"fitness-tracker.db.before-update-{files.time_stamp()}",
     }
     save_phase(state, "keeping")
     try:
