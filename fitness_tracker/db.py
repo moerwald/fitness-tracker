@@ -101,10 +101,16 @@ def make_private(path: Path) -> None:
                     )
 
 
+def start_writing(conn: sqlite3.Connection) -> None:
+    """Takes the write lock now: nobody else writes between what the transaction
+    reads next and what it saves."""
+    conn.execute("BEGIN IMMEDIATE")
+
+
 def upgrade(conn: sqlite3.Connection, name: str) -> None:
     """Brings an open database to the schema of this version, also a backup that
     is put back. `conn` must be in autocommit mode (isolation_level=None)."""
-    conn.execute("BEGIN IMMEDIATE")
+    start_writing(conn)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version > len(MIGRATIONS):
         raise RuntimeError(f"{name} has schema version {version}, too new")

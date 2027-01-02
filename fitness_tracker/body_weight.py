@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import Response
 from pydantic import BeforeValidator
 
+from fitness_tracker.db import start_writing
 from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
 from fitness_tracker.routing import feature_router, send_server_time
@@ -200,7 +201,7 @@ def add_body_weight(body: dict[Any, Any], database: Database, today: Today) -> S
     new = read(BodyWeightIn, body, {"today": today})
     with database() as conn:
         # Nobody else writes between looking at the day and saving.
-        conn.execute("BEGIN IMMEDIATE")
+        start_writing(conn)
         return _store(conn, None, new)
 
 
@@ -211,7 +212,7 @@ def change_body_weight(
     with database() as conn:
         _current(conn, weight_id)  # 404 before anything about the body
         new = read(ChangeIn, body, {"today": today})  # without the write lock
-        conn.execute("BEGIN IMMEDIATE")
+        start_writing(conn)
         current = _current(conn, weight_id)  # it can have changed meanwhile
         if (current.date, current.weight) == (new.date, new.weight):
             return Saved(id=weight_id)  # saved already, as after a lost answer
@@ -224,6 +225,6 @@ def delete_body_weight(weight_id: Id, body: dict[Any, Any], database: Database) 
     with database() as conn:
         _current(conn, weight_id)
         shown = read(ShownIn, body)
-        conn.execute("BEGIN IMMEDIATE")
+        start_writing(conn)
         _require_shown(_current(conn, weight_id), shown)
         conn.execute("DELETE FROM body_weight WHERE id = ?", (weight_id,))

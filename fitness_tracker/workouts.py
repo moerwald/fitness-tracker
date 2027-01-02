@@ -7,6 +7,7 @@ from typing import Annotated, Any, cast
 from fastapi import Response
 from pydantic import BeforeValidator, model_validator
 
+from fitness_tracker.db import start_writing
 from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
 from fitness_tracker.exercises import require_exercise
@@ -317,7 +318,7 @@ def change_workout(
         _stored(conn, workout_id)  # 404 before anything about the body
         new = read(ChangeIn, body, {"today": today})  # without the write lock
         # Nobody else writes between looking at the workout and changing it.
-        conn.execute("BEGIN IMMEDIATE")
+        start_writing(conn)
         current = _stored(conn, workout_id)  # it can have changed meanwhile
         if _content(current) == _content(new):
             return Saved(id=workout_id)  # saved already, as after a lost answer
@@ -336,6 +337,6 @@ def delete_workout(workout_id: Id, body: dict[Any, Any], database: Database) -> 
     with database() as conn:
         _stored(conn, workout_id)
         shown = read(ShownIn, body).shown
-        conn.execute("BEGIN IMMEDIATE")
+        start_writing(conn)
         _require_shown(_stored(conn, workout_id), shown, "Es wurde nicht gelöscht.")
         conn.execute("DELETE FROM workout WHERE id = ?", (workout_id,))
