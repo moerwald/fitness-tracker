@@ -12,7 +12,7 @@ A key without `deleteFiles` is not enough for this. With `writeFiles` a file can
 ## Decision
 
 - **Format:** one file is the SQLite database, made with SQLite's backup function, checked, and encrypted with `age` from Ubuntu for one X25519 public key.
-- **Two buckets** with Object Lock and a default retention in governance mode: daily 30 days, monthly 366 days. Lifecycle rules delete files after that. The monthly bucket gets the first successful backup of each month (UTC).
+- **Two buckets** with Object Lock and a default retention in governance mode: daily 30 days, monthly 366 days. Lifecycle rules delete files after that. The monthly bucket gets the first successful backup of each month (UTC) that holds a workout or a body weight.
 - **Key of the server:** `listFiles`, `readFiles`, `writeFiles`, `readFileRetentions`. After each upload the server asks for the lock of the file, and reports a failure without it.
 - **Protocol:** the S3-compatible API, with a small client in the standard library. No SDK and no rclone.
 - **Program:** Python, as the app. It runs on the server outside of the container, and on the own computer.
