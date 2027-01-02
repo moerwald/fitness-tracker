@@ -4,13 +4,13 @@ import sys
 from collections.abc import Callable
 from typing import Annotated, Any, cast
 
-from fastapi import APIRouter, Response
-from fastapi.responses import JSONResponse
+from fastapi import Response
 from pydantic import BeforeValidator, model_validator
 
 from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
 from fitness_tracker.exercises import require_exercise
+from fitness_tracker.routing import feature_router, send_server_time
 from fitness_tracker.validation import STORED_DAY, Day, InputModel, Model, is_text
 
 MAX_NOTE_LENGTH = 2000
@@ -262,8 +262,7 @@ def _insert_sets(conn: sqlite3.Connection, workout_id: int, sets: list[SetIn]) -
     )
 
 
-# JSONResponse: FastAPI's default writes some numbers differently (1e-7).
-router = APIRouter(default_response_class=JSONResponse)
+router = feature_router()
 
 
 @router.get("/api/exercises/{exercise_id}/workouts")
@@ -286,7 +285,7 @@ def new_workout_template(
     else:
         sets = [SetOut(weight=None, reps=15) for _ in range(3)]
     # The page follows midnight with this, whatever the phone's clock says.
-    response.headers["X-Server-Time"] = str(int(now.timestamp() * 1000))
+    send_server_time(response, now)
     return Template(date=berlin_day(now).isoformat(), note="", sets=sets)
 
 

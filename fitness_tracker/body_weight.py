@@ -4,12 +4,12 @@ import re
 import sqlite3
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Response
-from fastapi.responses import JSONResponse
+from fastapi import Response
 from pydantic import BeforeValidator
 
 from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
+from fitness_tracker.routing import feature_router, send_server_time
 from fitness_tracker.time_ranges import in_ranges
 from fitness_tracker.validation import STORED_DAY, Day, InputModel, Model
 
@@ -170,8 +170,7 @@ def _store(conn: sqlite3.Connection, own_id: int | None, new: BodyWeightIn) -> S
     return Saved(id=own_id)
 
 
-# JSONResponse: FastAPI's default writes some numbers differently (1e-7).
-router = APIRouter(default_response_class=JSONResponse)
+router = feature_router()
 
 
 @router.get("/api/body-weights")
@@ -183,7 +182,7 @@ def list_body_weights(
         query = "SELECT id, day, weight FROM body_weight ORDER BY day DESC"
         rows = conn.execute(query).fetchall()  # see exercises.list_exercises
     # The page follows midnight with this, also when there is no exercise.
-    response.headers["X-Server-Time"] = str(int(now.timestamp() * 1000))
+    send_server_time(response, now)
     today = berlin_day(now)
     return [
         BodyWeight(

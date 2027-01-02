@@ -1,10 +1,10 @@
 """The calendar (0011): the days with a workout, and the workouts of one day."""
 
-from fastapi import APIRouter, Response
-from fastapi.responses import JSONResponse
+from fastapi import Response
 
 from fitness_tracker.dependencies import Database, Now, Today
 from fitness_tracker.errors import read
+from fitness_tracker.routing import feature_router, send_server_time
 from fitness_tracker.validation import Day, InputModel
 from fitness_tracker.workouts import Workout, group_workouts
 
@@ -18,8 +18,7 @@ class DayWorkout(Workout):
     exercise: str  # its name
 
 
-# JSONResponse: FastAPI's default writes some numbers differently (1e-7).
-router = APIRouter(default_response_class=JSONResponse)
+router = feature_router()
 
 
 @router.get("/api/workout-days")
@@ -27,7 +26,7 @@ def list_workout_days(response: Response, database: Database, now: Now) -> list[
     with database() as conn:
         rows = conn.execute("SELECT DISTINCT day FROM workout ORDER BY day").fetchall()
     # The page marks today with this, whatever the phone's clock says.
-    response.headers["X-Server-Time"] = str(int(now.timestamp() * 1000))
+    send_server_time(response, now)
     return [row["day"] for row in rows]
 
 

@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from fitness_tracker.validation import InputModel, Model
@@ -15,6 +16,17 @@ class Error(Model):
     message: str
 
 
+def _body(error: str | Error) -> Error:
+    return Error(message=error) if isinstance(error, str) else error
+
+
+def error_response(
+    error: str | Error, status: int, headers: dict[str, str] | None = None
+) -> JSONResponse:
+    """The answer with an error, for what does not raise an ApiError."""
+    return JSONResponse(_body(error).model_dump(), status, headers)
+
+
 class ApiError(Exception):
     def __init__(
         self,
@@ -24,7 +36,7 @@ class ApiError(Exception):
     ):
         self.status = status
         self.headers = headers
-        self.body = Error(message=error) if isinstance(error, str) else error
+        self.body = _body(error)
 
 
 def read[T: InputModel](

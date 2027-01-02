@@ -1,10 +1,8 @@
 """The values of the progress chart: one point for each day with a workout."""
 
-from fastapi import APIRouter
-from fastapi.responses import JSONResponse
-
 from fitness_tracker.dependencies import Database, Id, Today
 from fitness_tracker.exercises import require_exercise
+from fitness_tracker.routing import feature_router
 from fitness_tracker.time_ranges import in_ranges
 from fitness_tracker.validation import Model
 
@@ -24,8 +22,7 @@ class Progress(Model):
     points: list[Point]  # oldest day first
 
 
-# JSONResponse: FastAPI's default writes some numbers differently (1e-7).
-router = APIRouter(default_response_class=JSONResponse)
+router = feature_router()
 
 
 @router.get("/api/exercises/{exercise_id}/progress")

@@ -12,12 +12,18 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import Request, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from fitness_tracker.dependencies import Connect, Database, Now
-from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
+from fitness_tracker.errors import (
+    INVALID_REQUEST,
+    ApiError,
+    Error,
+    error_response,
+    read,
+)
+from fitness_tracker.routing import feature_router, is_page_file
 from fitness_tracker.validation import InputModel
 
 LOGIN_PATH = "/api/login"
@@ -288,12 +294,6 @@ def _visit(conn: sqlite3.Connection, token: str, now: float) -> Session | None:
 # What needs the login.
 
 
-def _public(request: Request) -> bool:
-    """The page and its files, which hold no data."""
-    path: str = request.scope["path"]
-    return path == "/" or path.startswith("/static/")
-
-
 def _from_another_site(request: Request) -> bool:
     """Whether a browser says that another website sends this change. Its cookie
     is not sent anyway (SameSite), but another port or subdomain counts as the
@@ -317,10 +317,10 @@ def _from_another_site(request: Request) -> bool:
 def refuse(request: Request) -> Response | None:
     """The one place that locks the app: everything but the page needs a login,
     also what is added later and addresses that do not exist. None: go on."""
-    if _public(request):
+    if is_page_file(request.scope["path"]):
         return None
     if _from_another_site(request):
-        return JSONResponse(Error(message=INVALID_REQUEST).model_dump(), 403)
+        return error_response(INVALID_REQUEST, 403)
     if request.scope["path"] == LOGIN_PATH and request.method == "POST":
         return None
     connect: Connect = request.app.state.connect
@@ -334,7 +334,7 @@ def refuse(request: Request) -> Response | None:
         missing = _password_missing(conn)
     message = NOT_SET_UP if missing else NOT_LOGGED_IN
     body = Refusal(message=message, password_missing=missing)
-    return JSONResponse(body.model_dump(), 401)
+    return error_response(body, 401)
 
 
 class OnlyHttp:
@@ -392,7 +392,7 @@ def renew_cookie(request: Request, response: Response) -> None:
 
 # The routes.
 
-router = APIRouter(default_response_class=JSONResponse)
+router = feature_router()
 
 
 class LoginInput(InputModel):
