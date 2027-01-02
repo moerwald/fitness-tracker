@@ -12,6 +12,7 @@
   <link rel="modulepreload" href="/static/tracker.js">
   <link rel="modulepreload" href="/static/account.js">
   <link rel="modulepreload" href="/static/api.js">
+  <link rel="modulepreload" href="/static/calendar.js">
   <link rel="modulepreload" href="/static/dates.js">
   <link rel="modulepreload" href="/static/form.js">
   <link rel="modulepreload" href="/static/login.js">
@@ -57,7 +58,8 @@
   </form>
 
   <div class="card" role="alert"
-       x-show="loadError && access !== 'out' && access !== 'setup' && !(tab === 'progress' && selected && !weightShown)">
+       x-show="loadError && access !== 'out' && access !== 'setup' && tab !== 'calendar'
+               && !(tab === 'progress' && selected && !weightShown)">
     <p class="error wrap" x-text="loadError"></p>
     <div class="row">
       <button type="button" @click="retry()" :disabled="busy">Erneut laden</button>
@@ -68,13 +70,16 @@
        input stays (LOGIN-7). -->
   <div :class="{ hidden: access !== 'in' }">
   <div class="tabs" role="tablist" aria-label="Ansicht"
-       @keydown.left.prevent="otherTab()" @keydown.right.prevent="otherTab()">
+       @keydown.left.prevent="otherTab(-1)" @keydown.right.prevent="otherTab(1)">
     <button type="button" role="tab" id="tab-training" aria-controls="panel-training"
             :aria-selected="tab === 'training'" :tabindex="tab === 'training' ? 0 : -1"
             @click="showTab('training')">Training</button>
     <button type="button" role="tab" id="tab-progress" aria-controls="panel-progress"
             :aria-selected="tab === 'progress'" :tabindex="tab === 'progress' ? 0 : -1"
             @click="showTab('progress')">Fortschritt</button>
+    <button type="button" role="tab" id="tab-calendar" aria-controls="panel-calendar"
+            :aria-selected="tab === 'calendar'" :tabindex="tab === 'calendar' ? 0 : -1"
+            @click="showTab('calendar')">Kalender</button>
   </div>
 
   <div id="panel-training" role="tabpanel" aria-labelledby="tab-training" x-show="tab === 'training'">
@@ -178,7 +183,7 @@
       <h2 class="wrap" x-text="`Verlauf: ${selected.name}`"></h2>
       <p x-show="loaded && !workouts.length">Noch kein Training.</p>
       <template x-for="workout in workouts" :key="workout.id">
-        <article class="card">
+        <article class="card" :id="`workout-${workout.id}`">
           <h3 x-text="germanDate(workout.date)"></h3>
           <ol>
             <template x-for="(set, index) in workout.sets" :key="index">
@@ -288,6 +293,66 @@
     </section>
   </template>
   </div>
+  </div>
+
+  <div id="panel-calendar" role="tabpanel" aria-labelledby="tab-calendar"
+       x-data="calendar" x-show="tab === 'calendar'" x-effect="logins, followCalendar(tab, storing)"
+       @visibilitychange.document="wakeCalendar()">
+    <section class="card" x-show="trainedDays">
+      <div class="month">
+        <button type="button" aria-label="Vorheriger Monat" @click="turnMonth(-1)">‹</button>
+        <h2 aria-live="polite" x-text="month.name"></h2>
+        <!-- Not disabled, which would take the focus from the keyboard. -->
+        <button type="button" aria-label="Nächster Monat" :aria-disabled="newestMonth" @click="turnMonth(1)">›</button>
+      </div>
+      <div class="days weekdays" aria-hidden="true">
+        <span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span>So</span>
+      </div>
+      <div class="days">
+        <template x-for="blank in month.blanks" :key="blank">
+          <span></span>
+        </template>
+        <template x-for="day in month.days" :key="day">
+          <button type="button" x-text="Number(day.slice(8))" @click="pickDay(day)" :disabled="day > today"
+                  :class="{ trained: hasWorkout(day) }" :aria-label="dayLabel(day)"
+                  :aria-pressed="day === chosenDay" :aria-current="day === today ? 'date' : false"></button>
+        </template>
+      </div>
+    </section>
+
+    <!-- x-if: a hidden "Lädt …" would still be in the page. -->
+    <template x-if="tab === 'calendar' && !trainedDays && !calendarError">
+      <p role="status">Lädt …</p>
+    </template>
+    <div class="card" x-show="calendarError">
+      <p class="error wrap" role="alert" x-text="calendarError"></p>
+      <div class="row">
+        <button type="button" @click="loadAgain()">Erneut laden</button>
+      </div>
+    </div>
+
+    <section x-show="trainedDays && !calendarError">
+      <h2 x-text="germanDate(chosenDay)"></h2>
+      <template x-if="trainedDays && !calendarError && !dayWorkouts">
+        <p>Lädt …</p>
+      </template>
+      <p x-show="dayWorkouts && !dayWorkouts.length">Kein Training an diesem Tag.</p>
+      <template x-for="workout in dayWorkouts ?? []" :key="workout.id">
+        <article class="card tappable">
+          <h3><button type="button" class="wrap" @click="openWorkout(workout)" :disabled="busy">
+            <span x-text="workout.exercise"></span><span aria-hidden="true">›</span>
+          </button></h3>
+          <ol>
+            <template x-for="(set, index) in workout.sets" :key="index">
+              <li x-text="`${germanNumber(set.weight)} kg × ${germanNumber(set.reps)} Wdh.`"></li>
+            </template>
+          </ol>
+          <template x-if="workout.note">
+            <p class="note" x-text="workout.note"></p>
+          </template>
+        </article>
+      </template>
+    </section>
   </div>
   </div>
 

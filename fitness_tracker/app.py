@@ -14,7 +14,15 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 
-from fitness_tracker import body_weight, db, exercises, login, progress, workouts
+from fitness_tracker import (
+    body_weight,
+    calendar_days,
+    db,
+    exercises,
+    login,
+    progress,
+    workouts,
+)
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error
 
 STATIC = Path(__file__).parent / "static"
@@ -128,6 +136,7 @@ def create_app(
     app.include_router(workouts.router)
     app.include_router(progress.router)
     app.include_router(body_weight.router)
+    app.include_router(calendar_days.router)
 
     @app.get("/")
     def page() -> FileResponse:

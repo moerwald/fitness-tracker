@@ -24,7 +24,7 @@ import { drawPlot, loadLibrary } from './plot.js';
  * @property {boolean} weightShown "Körpergewicht" is chosen.
  * @property {string} today
  * @property {() => void} followDay
- * @property {boolean} storing A workout is being saved or deleted.
+ * @property {boolean} storing A workout is being saved or deleted, or an exercise changed.
  * @property {boolean} missing Something of the training tab is not loaded.
  * @property {() => void} retry
  * @property {(message: string, failed: boolean) => void} notify

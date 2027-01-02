@@ -6,6 +6,7 @@ import { setServerTime } from './dates.js';
 /** @typedef {{ weight: number | null, reps: number }} StoredSet */
 /** @typedef {{ date: string, note: string, sets: StoredSet[] }} Template */
 /** @typedef {Template & { id: number }} Workout */
+/** @typedef {Workout & { exercise_id: number, exercise: string }} DayWorkout */
 /**
  * The values of one day, and the time ranges that it belongs to.
  *
@@ -226,3 +227,12 @@ export const changeBodyWeight = (id, entry) => api('PUT', `/api/body-weights/${i
  * @returns {Promise<null>}
  */
 export const deleteBodyWeight = (id, shown) => api('DELETE', `/api/body-weights/${id}`, shown);
+
+/** @returns {Promise<string[]>} All days with a workout, as YYYY-MM-DD. */
+export const listWorkoutDays = () => api('GET', '/api/workout-days');
+
+/**
+ * @param {string} day
+ * @returns {Promise<DayWorkout[]>} Logged first comes first.
+ */
+export const listDayWorkouts = (day) => api('GET', `/api/workout-days/${day}`);

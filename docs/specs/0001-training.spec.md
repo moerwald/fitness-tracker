@@ -58,7 +58,7 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 
 ### TRAINING-8: History (User)
 
-- Each exercise has its own history. There is no history for all exercises together.
+- Each exercise has its own history. There is no history for all exercises together, except the list of one day in the calendar (0011).
 
 - **Given** workouts on several days
 - **When** I open the history

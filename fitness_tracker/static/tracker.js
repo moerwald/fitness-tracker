@@ -11,6 +11,9 @@ import { germanNumber } from './numbers.js';
 /** @typedef {import('./api.js').Workout} Workout */
 /** @typedef {import('./api.js').ApiError} ApiError */
 /** @typedef {import('./form.js').Form} Form */
+/** @typedef {typeof TABS[number]} Tab */
+
+const TABS = /** @type {const} */ (['training', 'progress', 'calendar']);
 
 /**
  * @param {Exercise} a
@@ -22,7 +25,7 @@ const byName = (a, b) => a.name.localeCompare(b.name, 'de');
 // read yet.
 const READING_TIME = 400; // milliseconds
 
-const GONE = 'Dieses Training gibt es nicht mehr.';
+export const GONE = 'Dieses Training gibt es nicht mehr.';
 const GONE_INPUT_KEPT = `${GONE} Die Eingaben bleiben als neues Training im Formular.`;
 
 // Getters need their type written down: TypeScript cannot work it out from `this`.
@@ -35,8 +38,8 @@ export function createTracker() {
     ...createLogin(),
     ...createAccount(),
     maxSets: MAX_SETS,
-    tab: /** @type {'training' | 'progress'} */ ('training'),
-    storing: false, // a workout is being saved or deleted
+    tab: /** @type {Tab} */ ('training'),
+    storing: false, // a workout is being saved or deleted, or an exercise changed
     exercises: /** @type {Exercise[]} */ ([]),
     exercisesLoaded: false,
     selectedId: /** @type {number | null} */ (null),
@@ -183,14 +186,15 @@ export function createTracker() {
       }
     },
 
-    /** @param {'training' | 'progress'} tab */
+    /** @param {Tab} tab */
     showTab(tab) {
       this.tab = tab;
     },
 
     // With the arrow keys, as usual for tabs.
-    otherTab() {
-      this.showTab(this.tab === 'training' ? 'progress' : 'training');
+    /** @param {1 | -1} step To the right or to the left. */
+    otherTab(step) {
+      this.showTab(TABS[(TABS.indexOf(this.tab) + step + TABS.length) % TABS.length]);
       this.$nextTick(() => document.getElementById(`tab-${this.tab}`)?.focus());
     },
 
@@ -363,12 +367,16 @@ export function createTracker() {
     rename() {
       this.renameError = '';
       this.run(async () => {
-        const renamed = await api.renameExercise(
-          /** @type {number} */ (this.selectedId),
-          /** @type {string} */ (this.renaming),
-        );
+        let renamed = /** @type {Exercise | undefined} */ (undefined);
+        // Also marked: the calendar shows the name with each workout.
+        await this.store(async () => {
+          renamed = await api.renameExercise(
+            /** @type {number} */ (this.selectedId),
+            /** @type {string} */ (this.renaming),
+          );
+        });
         this.exercises = this.exercises
-          .map((exercise) => (exercise.id === renamed.id ? renamed : exercise))
+          .map((exercise) => (exercise.id === renamed?.id ? renamed : exercise))
           .sort(byName);
         this.renaming = null;
         this.notify('Name gespeichert.');
