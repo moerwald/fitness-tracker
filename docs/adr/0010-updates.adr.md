@@ -13,7 +13,7 @@ Specification 0007, part 3: the server installs new versions at night. GitHub ge
 - **Proof of origin:** cosign, keyless (Sigstore). The signature names the workflow file and `refs/heads/main`; the server asks for both. cosign is one file, pinned by checksum, installed with the server files. The server needs no account and no token. Any error refuses the image.
 - **Server files:** the night replaces only the image. A number in `server/version` and in a label of the image says whether they fit.
 - **Kept copies:** in a volume of their own, which only the data steps mount. A version that is tried or used cannot change what going back needs.
-- **Try first:** the app is stopped and its data copied. The new image runs on a port of the server only, and its data is compared with the copy. Only then does it get the normal port. So data is put back only when nobody could have saved.
+- **Try first:** the app is stopped and its data copied. The new image runs on a port of the server only, and its data is compared with the copy. Only then does it get the normal port. So data is put back while nobody could have saved. Later it is put back only if the new version does not answer and nothing was saved, or the database is damaged; the damaged file is kept.
 - **Interruptions:** each phase is written to a file; a timer finishes an interrupted update.
 - **Program:** Python with the standard library, as the backup. No agent such as Watchtower.
 
