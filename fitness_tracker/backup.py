@@ -319,11 +319,14 @@ def now(docker: bool) -> None:
 
 def _input(prompt: str) -> str:
     try:
-        return input(prompt).strip()
+        answer = input(prompt).strip()
+        # In some locales Python takes any bytes and fails only when they are used.
+        answer.encode()
     except (EOFError, KeyboardInterrupt):
         sys.exit("\nNothing changed.")
-    except UnicodeDecodeError:
+    except UnicodeError:
         sys.exit("The input is not valid UTF-8. Nothing changed.")
+    return answer
 
 
 def _hidden(prompt: str) -> str:
