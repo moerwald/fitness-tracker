@@ -1,6 +1,6 @@
 # ADR 0011: Shared helpers are modules by topic
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-02
 
 ## Context
