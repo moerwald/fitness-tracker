@@ -65,8 +65,9 @@ The reviewers only report; they do not change code. If a test fails, change the 
 5. Login with one password
 6. Build pipeline: GitHub Actions, Docker image, tests and security checks
 7. Hosting: HTTPS, daily database backup, home screen icon
+8. Calendar with the workouts of each day
 
-Steps 1 to 5 are specified in this order: 0001 training (with notes), 0002 progress, 0003 body weight, 0004 export, 0005 login. The build pipeline is 0006 and is built right after 0001. Hosting is 0007. The code structure (plan 0008, ADR 0005) comes after 0006 and before 0002; it changes no behavior. The German text belongs to each of them.
+Steps 1 to 5 are specified in this order: 0001 training (with notes), 0002 progress, 0003 body weight, 0004 export, 0005 login. The build pipeline is 0006 and is built right after 0001. Hosting is 0007. The code structure (plan 0008, ADR 0005) comes after 0006 and before 0002; it changes no behavior. The calendar is 0011 and comes after the updates of 0007, before its icon and 0004. The German text belongs to each of them.
 
 The first draft of the code was deleted on purpose. Every feature is built new from its approved specification.
 
