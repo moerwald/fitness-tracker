@@ -1,6 +1,6 @@
 # Specification 0013: Burger menu
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Plan:** [0013-burger-menu.plan.md](../plans/0013-burger-menu.plan.md)
 
 Source of each rule: **User** = decided by the user. **Proposal** = suggested by Claude and approved by the user with this specification.

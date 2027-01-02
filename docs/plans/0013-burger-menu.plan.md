@@ -1,6 +1,6 @@
 # Plan 0013: Burger menu
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Specification:** [0013-burger-menu.spec.md](../specs/0013-burger-menu.spec.md)
 
 ## Goal

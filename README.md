@@ -41,7 +41,7 @@ docker compose exec app python -m fitness_tracker.set_password  # with Docker, w
 
 It asks twice and shows nothing while you type. The password needs at least 12 characters. The command logs out all devices and ends a waiting time.
 
-In the app you can change it under "Menü" → "Passwort ändern", with the old password. That logs out all other devices; the one you use stays logged in. If the answer gets lost, tap "Speichern" again. A forgotten password can only be set with the command. "Abmelden" and "Überall abmelden" are under "Menü" too.
+In the app you can change it under ☰ → "Passwort ändern", with the old password. That logs out all other devices; the one you use stays logged in. If the answer gets lost, tap "Speichern" again. A forgotten password can only be set with the command. "Abmelden" and "Überall abmelden" are under ☰ too.
 
 A device stays logged in for 90 days after its last visit. After 5 wrong passwords in a row nobody can log in for a minute, and each further wrong one doubles the time, up to an hour. A wrong old password counts too. Devices that are logged in keep working.
 
@@ -201,12 +201,12 @@ The app stays logged in on the phone, so the phone's own lock is the real protec
 1. Remove the phone at Tailscale: [Machines](https://login.tailscale.com/admin/machines) → the phone → "..." → "Remove". Then it cannot reach the server anymore.
 2. At once end its sessions at the account with which you log in to Tailscale, and at GitHub. If the phone was unlocked, change those passwords too.
 3. Look at the page Machines again, and remove every device that you do not know.
-4. Set a new password of the app with the [command](#password) on the server. This also logs out all devices. If the phone was certainly locked, "Menü" → "Überall abmelden" on another device is enough.
+4. Set a new password of the app with the [command](#password) on the server. This also logs out all devices. If the phone was certainly locked, ☰ → "Überall abmelden" on another device is enough.
 5. If the phone had an SSH key, remove it from `/root/.ssh/authorized_keys` on the server.
 
 Without a server, log out all devices (step 4). Make sure that you can reach all of this without the phone, for example without a second factor that only the phone has. A browser on the phone may fill in the saved password, so whoever finds it could change it.
 
-If somebody else may have a copy of the login of your device, tap "Menü" → "Überall abmelden" on that device: this ends the copy too. Changing the password in the app does not.
+If somebody else may have a copy of the login of your device, tap ☰ → "Überall abmelden" on that device: this ends the copy too. Changing the password in the app does not.
 
 ## Data
 
