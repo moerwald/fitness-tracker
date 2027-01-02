@@ -140,6 +140,8 @@ main.progress:not(.weight) .card { margin-bottom: 0; }
   border-radius: 0;
 }
 .tabs button[aria-selected="true"] { border-color: var(--primary); font-weight: 600; }
+/* The words also fit on a very narrow screen with a wide font, such as DejaVu. */
+@media (max-width: 22rem) { .tabs button { font-size: 0.9375rem; } }
 
 .choices { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.5rem; }
 .choices button {
