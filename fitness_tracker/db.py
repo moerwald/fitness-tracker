@@ -79,7 +79,7 @@ def path_from_env() -> Path:
     return Path(os.environ.get("FITNESS_TRACKER_DB") or DEFAULT_PATH)
 
 
-def _make_private(path: Path) -> None:
+def make_private(path: Path) -> None:
     """Only the user of the app can read the database (HOST-8), also a file that
     exists already. SQLite gives a new side file the rights of the database."""
     # O_EXCL: an existing file is not opened, because closing it would drop the
@@ -101,20 +101,26 @@ def _make_private(path: Path) -> None:
                     )
 
 
+def upgrade(conn: sqlite3.Connection, name: str) -> None:
+    """Brings an open database to the schema of this version, also a backup that
+    is put back. `conn` must be in autocommit mode (isolation_level=None)."""
+    conn.execute("BEGIN IMMEDIATE")
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > len(MIGRATIONS):
+        raise RuntimeError(f"{name} has schema version {version}, too new")
+    for number, statements in enumerate(MIGRATIONS[version:], version + 1):
+        for statement in statements:
+            conn.execute(statement)
+        conn.execute(f"PRAGMA user_version = {number}")
+    conn.execute("COMMIT")
+
+
 def migrate(path: Path) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _make_private(path)
+    make_private(path)
     # Closing without COMMIT rolls back, so a failed migration changes nothing.
     with closing(sqlite3.connect(path, isolation_level=None)) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version > len(MIGRATIONS):
-            raise RuntimeError(f"{path} has schema version {version}, too new")
-        for number, statements in enumerate(MIGRATIONS[version:], version + 1):
-            for statement in statements:
-                conn.execute(statement)
-            conn.execute(f"PRAGMA user_version = {number}")
-        conn.execute("COMMIT")
+        upgrade(conn, str(path))
 
 
 @contextmanager

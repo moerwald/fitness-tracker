@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Sets up a server for the app (docs/specs/0007-hosting.spec.md, README). Run it
 # as root on Ubuntu LTS. A second run is safe: each step looks at what is there.
-# It takes no arguments and asks for no key or password.
+# It takes no arguments. The only keys it asks for are those of the backup, which
+# are typed without being shown.
 #
-# The firewall is closed last, and only after a login with SSH through Tailscale
-# was seen. Until then nobody can lose the way into the server.
+# The firewall is closed only after a login with SSH through Tailscale was seen.
+# Until then nobody can lose the way into the server. The backup comes after it.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
@@ -122,7 +123,7 @@ install_packages() {
   say "Packages of Ubuntu"
   when_free dpkg --configure -a # after an interrupted run
   apt update -q
-  apt install -y -q ca-certificates curl git openssh-server python3 ufw \
+  apt install -y -q age ca-certificates curl git openssh-server python3 ufw \
     unattended-upgrades update-notifier-common
 }
 
@@ -288,12 +289,54 @@ END
 
 install_commands() {
   ln -sfn "$REPO/server/update.sh" /usr/local/bin/fitness-tracker-update
+  ln -sfn "$REPO/server/backup.sh" /usr/local/bin/fitness-tracker-backup
+  ln -sfn "$REPO/server/backup.sh" /usr/local/bin/fitness-tracker-restore
   cat >/usr/local/bin/fitness-tracker-ssh-test <<END
 #!/bin/sh
 # Run through SSH, to show server/setup.sh how this login came in.
 printf '%s\n' "\$SSH_CONNECTION" >$SSH_PROOF && echo "OK. Now answer in the window of the setup."
 END
   chmod 755 /usr/local/bin/fitness-tracker-ssh-test
+}
+
+# HOST-12: every night, also if nothing is configured yet, so that a server
+# without a backup shows a failed job.
+install_nightly_job() {
+  say "The nightly job"
+  local unit
+  for unit in fitness-tracker-nightly.service fitness-tracker-nightly.timer; do
+    sed "s|@REPO@|$REPO|" "$REPO/server/$unit" >"/etc/systemd/system/$unit"
+    chmod 644 "/etc/systemd/system/$unit"
+  done
+  systemctl daemon-reload
+  systemctl enable --now fitness-tracker-nightly.timer
+}
+
+# Asks for the values if there are none, then makes a real backup, which also
+# pings the message service. Sets BACKUP: "done", "none" or "failed". The app
+# works without.
+set_up_backup() {
+  say "Backup"
+  if ! backup_configured; then
+    cat <<'END'
+The backup needs: two buckets at Backblaze, a storage key, the public key of your
+key pair and a ping address (README, Backup).
+END
+    local answer
+    printf '\nSet up the backup now? [yes/no] '
+    read -r answer || answer=no
+    [[ $answer == yes ]] || return 0
+    "$REPO/server/backup.sh" configure || {
+      BACKUP=failed
+      return 0
+    }
+  fi
+  echo "A first backup as a test:"
+  if "$REPO/server/backup.sh" now; then
+    BACKUP="done"
+  else
+    BACKUP=failed
+  fi
 }
 
 # Closed: nothing comes in, except through Tailscale.
@@ -410,15 +453,25 @@ main() {
   start_app
   serve_https
   install_commands
+  install_nightly_job
   OPEN=0
   close_firewall
+  BACKUP=none
+  set_up_backup
   say "Done"
   echo "The app: https://$NAME"
   echo "Set the password, if you have none yet:"
   echo "  cd $REPO && docker compose exec app python -m fitness_tracker.set_password"
   echo "Update later: fitness-tracker-update"
+  echo "Backup at once: fitness-tracker-backup, put one back: fitness-tracker-restore"
   key_expiry_warning || true
   funnel_warning
+  backup_warning
+  if [[ $BACKUP == failed ]]; then
+    printf '\nWARNING: THE BACKUP DOES NOT WORK YET, see above. Correct the values with\n'
+    printf '  fitness-tracker-backup configure\nthen try it: fitness-tracker-backup\n'
+    return 1
+  fi
   return "$OPEN"
 }
 

@@ -6,24 +6,31 @@ locked out. They change the system, so they run only in a throwaway container:
     docker run --rm --network none -v "$PWD:/repo:ro" server-test \\
         python3 /repo/ci/server_test.py
 
-Bash, sshd, ssh-keygen, git and apt's configuration are real. Docker, Tailscale,
-the firewall, systemd, apt-get and curl are fakes that note what they are asked.
+Bash, sshd, ssh-keygen, git, apt's configuration, age and the Python of the
+server are real. Docker, Tailscale, the firewall, systemctl, apt-get and curl
+are fakes that note what they are asked. For the backup (part 2), a small
+storage and message service run in this container. The way through a storage
+with Object Lock is tested by ci/backup_test.py.
 """
 
 import fcntl
+import http.server
 import json
 import os
 import pwd
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 import unittest
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape
 
 SOURCE = Path(__file__).resolve().parent.parent
 REPO = Path("/opt/fitness-tracker")
@@ -45,6 +52,12 @@ COMMANDS = ("apt-get", "curl", "docker", "ip", "systemctl", "tailscale", "ufw")
 # These only tell something about the server, and their calls are not noted.
 QUESTIONS = ("dpkg-query", "hostname")
 PUBLIC_IP = "203.0.113.7"
+UNITS = Path("/etc/systemd/system")
+SERVICE = UNITS / "fitness-tracker-nightly.service"
+TIMER = UNITS / "fitness-tracker-nightly.timer"
+BACKUP_CONFIG = Path("/etc/fitness-tracker/backup.json")
+BACKUP_COMMAND = Path("/usr/local/bin/fitness-tracker-backup")
+RESTORE_COMMAND = Path("/usr/local/bin/fitness-tracker-restore")
 DPKG_LOCKS = ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock")
 LISTS_LOCK = "/var/lib/apt/lists/lock"
 
@@ -88,6 +101,8 @@ elif name == "curl":
 elif name == "docker":
     if args[:2] == ["compose", "build"] and state["build_fails"]:
         sys.exit(1)
+    if args[-1:] == ["snapshot"]:
+        sys.stdout.buffer.write((fake / "database").read_bytes())
 elif name == "tailscale":
     if args == ["serve", "status", "--json"]:
         print(json.dumps(state["serve_config"]))
@@ -186,8 +201,14 @@ class Server(unittest.TestCase):
             (BIN / name).unlink(missing_ok=True)
             (BIN / name).symlink_to(BIN / "fake")
         shutil.copytree(SOURCE / "server", REPO / "server")
+        shutil.copytree(
+            SOURCE / "fitness_tracker",
+            REPO / "fitness_tracker",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
         shutil.copy(SOURCE / "compose.yaml", REPO)
-        added = (SSH_OURS, SSH_PROVIDER, SSHD_EXTRA, APT_CONFIG, JOURNAL_CONFIG, PROOF)
+        added = [SSH_OURS, SSH_PROVIDER, SSHD_EXTRA, APT_CONFIG, JOURNAL_CONFIG, PROOF]
+        added += [SERVICE, TIMER, BACKUP_CONFIG, BACKUP_COMMAND, RESTORE_COMMAND]
         for file in added:
             file.unlink(missing_ok=True)
         self.addCleanup(OS_RELEASE.write_text, OS_RELEASE.read_text())
@@ -894,6 +915,317 @@ class Update(Server):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("new version does not answer", result.stdout)
         self.assertNotIn("Updated.", result.stdout)
+
+
+class StorageAndMessages(http.server.ThreadingHTTPServer):
+    """Takes uploads, says that they are locked, and notes the pings."""
+
+    def __init__(self) -> None:
+        self.files: list[tuple[str, str, bytes]] = []
+        self.pings: list[str] = []
+        super().__init__(("127.0.0.1", 0), StorageAnswer)
+        self.url = f"http://127.0.0.1:{self.server_address[1]}"
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class StorageAnswer(http.server.BaseHTTPRequestHandler):
+    server: StorageAndMessages
+
+    def answer(self, text: str, **headers: str) -> None:
+        self.send_response(200)
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(text.encode())
+
+    def do_PUT(self) -> None:
+        bucket, name = self.path.split("?")[0].strip("/").split("/", 1)
+        data = self.rfile.read(int(self.headers["content-length"]))
+        self.server.files.append((bucket, name, data))
+        self.answer("", x_amz_version_id=str(len(self.server.files)))
+
+    def do_GET(self) -> None:
+        path, _, query = self.path.partition("?")
+        if path.startswith("/ping"):
+            self.server.pings.append(path)
+            self.answer("OK")
+        elif "retention=" in query:
+            until = "<RetainUntilDate>2999-01-01T00:00:00Z</RetainUntilDate>"
+            self.answer(f"<Retention>{until}</Retention>")
+        elif "versionId=" in query:
+            number = int(query.partition("versionId=")[2])
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(self.server.files[number - 1][2])
+        else:
+            entries = "".join(
+                f"<Version><Key>{escape(name)}</Key><VersionId>{number}</VersionId>"
+                f"<Size>{len(data)}</Size>"
+                "<LastModified>2027-01-01T00:00:00.000Z</LastModified></Version>"
+                for number, (bucket, name, data) in enumerate(self.server.files, 1)
+                if f"/{bucket}" == path
+            )
+            self.answer(f"<ListVersionsResult>{entries}</ListVersionsResult>")
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+def in_terminal(command: list[str], dialog: list[tuple[str, str]]) -> tuple[int, str]:
+    """Types each answer when its question is shown."""
+    master, terminal = os.openpty()
+    process = subprocess.Popen(
+        command,
+        stdin=terminal,
+        stdout=terminal,
+        stderr=terminal,
+        start_new_session=True,
+        preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+    )
+    os.close(terminal)
+    shown, seen = b"", 0
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if select.select([master], [], [], 0.05)[0]:
+            try:
+                piece = os.read(master, 4096)
+            except OSError:
+                break
+            if not piece:
+                break
+            shown += piece
+        elif process.poll() is not None:
+            break
+        if dialog and (at := shown.find(dialog[0][0].encode(), seen)) >= 0:
+            seen = at + 1
+            time.sleep(0.2)  # until the echo is off
+            os.write(master, f"{dialog.pop(0)[1]}\n".encode())
+    code = process.wait(timeout=30)
+    os.close(master)
+    return code, shown.decode(errors="replace")
+
+
+class Backup(Server):
+    def setUp(self) -> None:
+        super().setUp()
+        self.service = StorageAndMessages()
+        self.addCleanup(self.service.server_close)
+        self.addCleanup(self.service.shutdown)
+        script = (
+            "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]);"
+            "from fitness_tracker import db; db.migrate(Path(sys.argv[2]));\n"
+            "with db.connect(Path(sys.argv[2])) as conn:\n"
+            "    conn.execute(\"INSERT INTO body_weight VALUES (1, '2027-01-01', 80)\")"
+        )
+        database = str(FAKE / "database")
+        result = run("python3", "-B", "-c", script, str(REPO), database)
+        self.assertEqual(0, result.returncode, result.stdout)
+        folder = Path(tempfile.mkdtemp())
+        run("age-keygen", "-o", str(folder / "key"))
+        lines = (folder / "key").read_text().splitlines()
+        self.identity = lines[-1]
+        self.recipient = run("age-keygen", "-y", str(folder / "key")).stdout.strip()
+        # Made for this run, and typed without being shown.
+        self.storage_key = os.urandom(20).hex()
+        self.ping = f"/ping/{os.urandom(8).hex()}"
+
+    def answers(self, **changes: str) -> list[tuple[str, str]]:
+        values = {
+            "Endpoint": self.service.url,
+            "Bucket for the daily": "daily",
+            "Bucket for the monthly": "monthly",
+            "ID of the storage key": "keyid",
+            "Storage key (": self.storage_key,
+            "Public key": self.recipient,
+            "Ping address": self.service.url + self.ping,
+            "'failed'": f"{self.service.url}{self.ping}/fail",
+        }
+        names = {"endpoint": "Endpoint", "public_key": "Public key"}
+        values.update({names[name]: value for name, value in changes.items()})
+        return list(values.items())
+
+    def setup_with_backup(self, **changes: str) -> tuple[int, str]:
+        dialog = [(QUESTION, "no"), ("Set up the backup now?", "yes")]
+        command = ["bash", str(REPO / "server/setup.sh")]
+        return in_terminal(command, dialog + self.answers(**changes))
+
+    def test_host_12_setup_asks_and_makes_one_backup_and_one_ping(self) -> None:
+        code, output = self.setup_with_backup()
+
+        self.assertIn("The backup is done.", output)
+        self.assertEqual(1, code, output)  # the firewall was left open
+        self.assertEqual([self.ping], self.service.pings)
+        buckets = [bucket for bucket, _, _ in self.service.files]
+        self.assertEqual(["daily", "monthly"], buckets)
+        data = self.service.files[0][2]
+        self.assertTrue(data.startswith(b"age-encryption.org/v1"))
+        self.assertNotIn(b"SQLite", data)
+        # Without being shown, and in a file that only root can read.
+        self.assertNotIn(self.storage_key, output)
+        self.assertNotIn(self.ping, output)
+        self.assertEqual("600 0", rights(BACKUP_CONFIG))
+        self.assertEqual("700 0", rights(BACKUP_CONFIG.parent))
+        self.assertIn(self.storage_key, BACKUP_CONFIG.read_text())
+        for call in self.calls():
+            self.assertNotIn(self.storage_key, call)
+            self.assertNotIn(self.ping, call)
+        # Not in a container of its own, whose output Docker would write to a log.
+        [snapshot] = [x for x in self.calls("docker") if "snapshot" in x]
+        self.assertIn("docker compose exec -T app", snapshot)
+        self.assertEqual("", git_ignored_files())
+
+    def test_host_12_a_second_run_keeps_the_settings_and_backs_up(self) -> None:
+        self.setup_with_backup()
+        before = BACKUP_CONFIG.read_text()
+
+        result = self.setup_script("no")
+
+        self.assertNotIn("Set up the backup now?", result.stdout)
+        self.assertIn("The backup is done.", result.stdout)
+        self.assertNotIn("NO BACKUP", result.stdout)
+        self.assertEqual(before, BACKUP_CONFIG.read_text())
+        self.assertEqual(2, len(self.service.pings))
+
+    def test_host_12_an_existing_server_gets_the_backup(self) -> None:
+        """A server of part 1: set up, closed, without anything of the backup."""
+        self.state(active=True, incoming="deny", rules=["allow in on tailscale0"])
+        dialog = [("Set up the backup now?", "yes")]
+
+        code, output = in_terminal(
+            ["bash", str(REPO / "server/setup.sh")], dialog + self.answers()
+        )
+
+        self.assertEqual(0, code, output)
+        self.assertIn("The backup is done.", output)
+        self.assertTrue(TIMER.exists())
+
+    def test_host_12_without_a_backup_the_server_works_and_says_so(self) -> None:
+        for answer in ("no", ""):
+            result = self.setup_script("no", answer)
+
+            self.assertIn("WARNING: NO BACKUP is configured", result.stdout)
+            self.assertFalse(BACKUP_CONFIG.exists())
+        night = run(str(REPO / "server/nightly.sh"))
+
+        self.assertNotEqual(0, night.returncode)
+        self.assertIn("NO BACKUP is configured", night.stdout)
+        self.assertEqual([], [x for x in self.calls("docker") if "snapshot" in x])
+
+    def test_host_12_the_nightly_job_and_the_commands_are_installed(self) -> None:
+        self.setup_script("no")
+
+        self.assertIn(
+            "systemctl enable --now fitness-tracker-nightly.timer", self.calls()
+        )
+        self.assertIn("systemctl daemon-reload", self.calls())
+        # The program that encrypts (HOST-13) is installed.
+        installed = " ".join(self.calls("apt-get install")).split()
+        self.assertIn("age", installed)
+        self.assertIn(f"ExecStart={REPO}/server/nightly.sh", SERVICE.read_text())
+        for limit in (
+            "UMask=0077",
+            "LimitCORE=0",
+            "PrivateTmp=yes",
+            "NoNewPrivileges=yes",
+            "MemoryMax=512M",
+            "MemorySwapMax=0",
+        ):
+            self.assertIn(limit, SERVICE.read_text().splitlines())
+        # systemd itself reads the files.
+        verify = run("systemd-analyze", "verify", str(SERVICE), str(TIMER))
+        self.assertEqual(0, verify.returncode, verify.stdout)
+        self.assertNotIn("fitness-tracker", verify.stdout)
+        timer = TIMER.read_text()
+        self.assertIn("Persistent=true", timer)
+        [when] = [x for x in timer.splitlines() if x.startswith("OnCalendar=")]
+        calendar = run("systemd-analyze", "calendar", when.removeprefix("OnCalendar="))
+        self.assertIn("01:15:00 UTC", calendar.stdout)
+        for command in (BACKUP_COMMAND, RESTORE_COMMAND):
+            self.assertEqual(REPO / "server/backup.sh", command.resolve())
+
+    def test_host_12_the_command_and_the_night_make_a_backup(self) -> None:
+        self.setup_with_backup()
+
+        for command in (str(BACKUP_COMMAND), str(REPO / "server/nightly.sh")):
+            self.service.files.clear()
+            self.service.pings.clear()
+            result = run(command)
+
+            self.assertEqual(0, result.returncode, result.stdout)
+            self.assertEqual("daily", self.service.files[0][0])
+            self.assertEqual([self.ping], self.service.pings)
+
+    def test_host_12_a_database_that_is_not_sound_is_not_sent(self) -> None:
+        self.setup_with_backup()
+        self.service.files.clear()
+        self.service.pings.clear()
+        database = FAKE / "database"
+        database.write_bytes(database.read_bytes()[:5000])
+
+        result = run(str(BACKUP_COMMAND))
+
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertEqual([], self.service.files)
+        self.assertEqual([f"{self.ping}/fail"], self.service.pings)
+
+    def test_host_16_restore_lists_asks_and_sends_into_the_app(self) -> None:
+        self.setup_with_backup()
+        dialog = [
+            ("Number of the backup", "1"),
+            ("Secret key of the backups", self.identity),
+            ("[yes/no]", "yes"),
+        ]
+
+        code, output = in_terminal([str(RESTORE_COMMAND)], dialog)
+
+        self.assertEqual(0, code, output)
+        self.assertIn("daily", output)
+        self.assertNotIn(self.identity, output)
+        [replace] = [x for x in self.calls("docker compose run") if "replace" in x]
+        self.assertNotIn("AGE-SECRET", replace)
+        # The secret key is in no file of the server.
+        found = run("grep", "-rlF", self.identity, "/etc", "/opt", "/var", "/root")
+        self.assertEqual("", found.stdout)
+
+    def test_host_13_setup_refuses_the_secret_key(self) -> None:
+        code, output = self.setup_with_backup(public_key=self.identity)
+
+        self.assertEqual(1, code, output)
+        self.assertIn("SECRET key", output)
+        self.assertFalse(BACKUP_CONFIG.exists())
+        self.assertEqual([], self.service.files)
+        self.assertIn("WARNING: NO BACKUP is configured", output)
+
+    def test_host_15_a_first_backup_that_fails_is_said_and_the_rest_stays(
+        self,
+    ) -> None:
+        self.state(active=True, incoming="deny", rules=["allow in on tailscale0"])
+        dialog = [("Set up the backup now?", "yes")]
+        dialog += self.answers(endpoint="http://127.0.0.1:1")
+
+        code, output = in_terminal(
+            ["env", "BACKUP_WAIT_FACTOR=0.01", "bash", str(REPO / "server/setup.sh")],
+            dialog,
+        )
+
+        self.assertEqual(1, code, output)
+        self.assertIn("The backup FAILED", output)
+        self.assertEqual([f"{self.ping}/fail"], self.service.pings)
+        # How to go on, at the end of the output.
+        end = output.partition("THE BACKUP DOES NOT WORK YET")[2]
+        self.assertIn("fitness-tracker-backup configure", end)
+        self.assertTrue(TIMER.exists())
+        self.assertTrue(self.calls("docker compose up --build --detach"))
+
+
+def rights(path: Path) -> str:
+    status = path.stat()
+    return f"{status.st_mode & 0o777:o} {status.st_uid}"
+
+
+def git_ignored_files() -> str:
+    """Compiled Python in the code folder, which the commands must not write."""
+    return " ".join(str(x) for x in REPO.rglob("*.pyc"))
 
 
 if __name__ == "__main__":

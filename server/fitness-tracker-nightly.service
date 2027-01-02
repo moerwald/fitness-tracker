@@ -1,0 +1,21 @@
+# The nightly job. server/setup.sh writes the folder of the code in place of
+# @REPO@ and installs it.
+[Unit]
+Description=Fitness-Tracker: nightly backup
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=@REPO@/server/nightly.sh
+# The backup limits itself to 15 minutes. This is the last line.
+TimeoutStartSec=1h
+# The job handles the data unencrypted: what it writes is for root only, no
+# memory dump and nothing in swap.
+UMask=0077
+LimitCORE=0
+MemorySwapMax=0
+# Far above what copying and encrypting this database needs.
+MemoryMax=512M
+PrivateTmp=yes
+NoNewPrivileges=yes

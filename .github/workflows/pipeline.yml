@@ -129,31 +129,48 @@ jobs:
       - run: docker load --input image.tar.gz
       - name: Start, check and replace the container
         run: python3 ci/container.py check
-      # HOST-11: in a throwaway Ubuntu, with fakes for Docker, Tailscale and ufw.
-      # On both LTS releases that the script takes, at the same time.
-      - name: Test the scripts of the server (Ubuntu 24.04 and 26.04)
+      # HOST-11: in a throwaway Ubuntu, with fakes for Docker, Tailscale and ufw,
+      # on both LTS releases that the script takes. HOST-17: a backup of the app
+      # above into a test storage and back. All at the same time.
+      - name: Test the scripts of the server (Ubuntu 24.04 and 26.04) and the backup
         run: |
-          server_test() { # release
+          server_image() { # release
             docker build --quiet --tag "server-test-$1" --build-arg "RELEASE=$1" \
-              --file ci/server_test.Dockerfile ci &&
-              docker run --rm --network none -v "$PWD:/repo:ro" "server-test-$1" \
-                python3 /repo/ci/server_test.py
+              --file ci/server_test.Dockerfile ci
           }
+          server_test() { # release
+            docker run --rm --network none -v "$PWD:/repo:ro" "server-test-$1" \
+              python3 /repo/ci/server_test.py
+          }
+          # The age that a server has: from Ubuntu, in the image for 24.04, which
+          # the runner has too.
+          backup_test() {
+            local id
+            mkdir "$RUNNER_TEMP/age" && id=$(docker create server-test-noble) &&
+              docker cp "$id:/usr/bin/age" "$RUNNER_TEMP/age/" &&
+              docker cp "$id:/usr/bin/age-keygen" "$RUNNER_TEMP/age/" &&
+              docker rm "$id" &&
+              PATH="$RUNNER_TEMP/age:$PATH" python3 ci/backup_test.py
+          }
+          server_image noble
           server_test noble > "$RUNNER_TEMP/noble.log" 2>&1 &
           noble=$!
-          server_test resolute > "$RUNNER_TEMP/resolute.log" 2>&1 &
+          { server_image resolute && server_test resolute; } \
+            > "$RUNNER_TEMP/resolute.log" 2>&1 &
           resolute=$!
-          noble_result=0
-          wait "$noble" || noble_result=$?
-          resolute_result=0
-          wait "$resolute" || resolute_result=$?
-          for release in noble resolute; do
-            echo "::group::$release"
-            cat "$RUNNER_TEMP/$release.log"
+          backup_test > "$RUNNER_TEMP/backup.log" 2>&1 &
+          backup=$!
+          result=0
+          for name in noble resolute backup; do
+            code=0
+            wait "${!name}" || code=$?
+            echo "::group::$name"
+            cat "$RUNNER_TEMP/$name.log"
             echo "::endgroup::"
+            echo "$name: $code"
+            result=$((result || code))
           done
-          echo "noble: $noble_result, resolute: $resolute_result"
-          exit $((noble_result || resolute_result))
+          exit "$result"
 
   browser:
     if: github.event_name != 'schedule'

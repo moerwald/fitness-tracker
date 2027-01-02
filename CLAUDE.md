@@ -14,6 +14,7 @@ FastAPI + SQLite backend, plain HTML + Alpine.js + Chart.js frontend. Keep it li
 
 - One user only: no accounts and no user management, just one password.
 - The text in the app is German. Code, comments and docs are English.
+- Answer the user in ASD-STE100 Simplified Technical English: short sentences, active voice, one instruction in each sentence, one meaning for each word.
 - Exercises are logged one at a time. Training plans with several exercises are not wanted.
 - The app will run on a small rented server.
 - Backend tests come from specifications that the user defines, never from the existing code. If a behavior has no specification, ask the user for one instead of writing a test for what the code does now.
@@ -86,6 +87,7 @@ docker compose up --build -d                                                    
 docker build -t fitness-tracker . && python3 ci/container.py check                  # check the container
 docker build -t server-test -f ci/server_test.Dockerfile ci                          # test the server scripts:
 docker run --rm --network none -v "$PWD:/repo:ro" server-test python3 /repo/ci/server_test.py
+python3 ci/backup_test.py                                                           # test the backup (needs docker and age)
 python3 ci/container.py start                                                       # test app for the browser tests (stop: ... stop)
 uv run python -m fitness_tracker.set_password                                       # set or change the password
 uv run --group browser pytest browser_tests --browser chromium                      # browser tests (iPhone: --browser webkit --device "iPhone 15")
@@ -130,9 +132,18 @@ Page, in `fitness_tracker/static/`, without a build step:
 
 Server (0007, ADR 0008), in `server/`, Bash:
 
-- `setup.sh` sets up a new Ubuntu LTS server and can be run again. Tailscale and Tailscale Serve run on the host, the app runs from the same `compose.yaml` as on the own computer, on 127.0.0.1 only (Docker bypasses the firewall). Never Tailscale Funnel.
+- `setup.sh` sets up a new Ubuntu LTS server and can be run again. It also installs the nightly job and, if the user wants, configures the backup. Tailscale and Tailscale Serve run on the host, the app runs from the same `compose.yaml` as on the own computer, on 127.0.0.1 only (Docker bypasses the firewall). Never Tailscale Funnel.
 - Nobody must get locked out: the checks come before the first change, SSH passwords are switched off only with a key in place, and the firewall closes only after a login through Tailscale was seen. Keep this when you change the script, and add a test to `ci/server_test.py`.
 - Call a function with system commands plainly: after `||` or in an `if`, bash ignores failing commands inside it.
 - `update.sh` (`fitness-tracker-update`) builds the newest `main`. `common.sh` is shared. The name of the server is in `.env`. No secrets in the scripts, their arguments or output.
+- `backup.sh` is `fitness-tracker-backup` and `fitness-tracker-restore`. `nightly.sh` is the nightly job (`fitness-tracker-nightly.timer`, 01:15 UTC); the update of part 3 of 0007 goes there.
+
+Backup (0007, ADR 0009):
+
+- `backup.py` runs outside of the app (server as root, or own computer), so it uses the standard library and the program `age` only, and must work with Python 3.12. `s3.py` is its storage client; it has no call that deletes.
+- `database_file.py` runs where the app runs: a consistent copy, and replacing the database. No readable copy is written except the data that is kept before a restore.
+- Take the copy with `docker compose exec`, never `run`: Docker keeps the output of a container of its own in a log file.
+- The storage key and the ping address are in `/etc/fitness-tracker/backup.json` (root only). Never print them or the text of an exception that could hold them.
+- A new table needs nothing: the whole database is backed up. A restore also runs `MIGRATIONS`.
 
 Pipeline: `.github/workflows/pipeline.yml`, its scripts are in `ci/`. Its job names are required checks on `main`: do not rename them without telling the user. Node is used only for linting and type checks.
