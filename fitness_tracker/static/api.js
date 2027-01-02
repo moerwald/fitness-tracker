@@ -7,6 +7,7 @@ import { NO_CONNECTION } from './messages.js';
 /** @typedef {{ weight: number | null, reps: number }} StoredSet */
 /** @typedef {{ date: string, note: string, sets: StoredSet[] }} Template */
 /** @typedef {Template & { id: number }} Workout */
+/** @typedef {{ workouts: Workout[], older: number }} History */
 /** @typedef {Workout & { exercise_id: number, exercise: string }} DayWorkout */
 /**
  * The values of one day, and the time ranges that it belongs to.
@@ -172,10 +173,26 @@ export const deleteExercise = (id) => api('DELETE', `/api/exercises/${id}`);
 export const getTemplate = (exerciseId) => api('GET', `/api/exercises/${exerciseId}/template`);
 
 /**
+ * The newest workouts of an exercise. `older` counts those after the last one.
+ *
  * @param {number} exerciseId
- * @returns {Promise<Workout[]>}
+ * @param {object} [step]
+ * @param {number} [step.limit] At least as many, if there are; else the server's 10.
+ * @param {Workout} [step.before] Only those that come after this one.
+ * @param {number[]} [step.downTo] Workouts that must be among them.
+ * @returns {Promise<History>}
  */
-export const listWorkouts = (exerciseId) => api('GET', `/api/exercises/${exerciseId}/workouts`);
+export const listWorkouts = (exerciseId, { limit, before, downTo = [] } = {}) => {
+  const query = new URLSearchParams();
+  if (limit) query.set('limit', String(limit));
+  if (before) {
+    query.set('before_day', before.date);
+    query.set('before_id', String(before.id));
+  }
+  for (const id of downTo) query.append('down_to', String(id));
+  const search = String(query); // not query.size, which is newer in Safari
+  return api('GET', `/api/exercises/${exerciseId}/workouts${search && `?${search}`}`);
+};
 
 /**
  * @param {number} exerciseId

@@ -136,7 +136,7 @@ def check_data_survives() -> str:
     sets = [{"weight": 62.5, "reps": 15}]
     body = {"date": date, "note": "kept", "sets": sets, "form_id": uuid.uuid4().hex}
     request(workouts, body)
-    saved = json.loads(request(workouts)[1])
+    saved = json.loads(request(workouts)[1])["workouts"]
     if len(saved) != 1 or saved[0]["sets"] != sets:
         fail(f"The workout was not saved: {saved}")
 
@@ -148,7 +148,7 @@ def check_data_survives() -> str:
     if compose("ps", "--quiet", "app") == old:
         fail("The container was not replaced.")
     try:
-        kept = json.loads(request(workouts)[1])
+        kept = json.loads(request(workouts)[1])["workouts"]
     except urllib.error.HTTPError:  # not even the exercise is there
         kept = None
     if kept != saved:

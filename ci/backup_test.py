@@ -502,7 +502,7 @@ def check_locked_files(backup: Backup, app: App, folder: Path) -> None:
     expected = [
         (each["weight"], each["reps"])
         for history in wanted[1]
-        for workout in history
+        for workout in history["workouts"]
         for each in workout["sets"]
     ]
     check(sorted(sets) == sorted(expected), f"other sets: {sets}")

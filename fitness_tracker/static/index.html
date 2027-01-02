@@ -204,6 +204,15 @@
           </div>
         </article>
       </template>
+      <div class="more" x-show="workouts.length + older > historyStep">
+        <!-- Always in the page while there are more than a step, so that a screen
+             reader hears the new text. -->
+        <p id="history-count" tabindex="-1" aria-live="polite" aria-atomic="true"
+           x-text="`${germanNumber(workouts.length)} von ${germanNumber(workouts.length + older)} Trainings`"></p>
+        <!-- Not disabled, which would take the focus from the keyboard. -->
+        <button type="button" id="history-more" x-show="older" :aria-disabled="busy"
+                @click="loadMore()">Mehr anzeigen</button>
+      </div>
     </section>
   </template>
 

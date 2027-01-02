@@ -15,6 +15,7 @@ from browser_tests.helpers import (
     chart,
     create,
     exercise_select,
+    first_held,
     german,
     hold,
     reading,
@@ -71,7 +72,7 @@ def test_progress_1_late_answer_of_another_exercise_is_ignored(app: Page) -> Non
     expect(chart(app)).to_have_accessible_name(re.compile(other))
 
     with app.expect_response("**/progress") as late:
-        held[0].continue_()
+        first_held(app, held).continue_()
     late.value.finished()
     app.evaluate("new Promise((resolve) => setTimeout(resolve, 100))")
 
@@ -152,7 +153,7 @@ def test_progress_4_choice_while_loading_counts(app: Page) -> None:
     open_progress(app, (1, 0))  # without weight
     button(app, "Volumen").click()
 
-    held[0].continue_()
+    first_held(app, held).continue_()
 
     expect(chart(app)).to_have_accessible_name(re.compile("^Diagramm Volumen"))
 
@@ -260,7 +261,7 @@ def test_progress_11_chart_waits_for_a_save_and_a_delete(app: Page) -> None:
     button(app, "Training speichern").click()
     tab(app, "Fortschritt")  # while it is being saved
     expect(app.get_by_text("Lädt …")).to_be_visible()
-    saving[0].continue_()
+    first_held(app, saving).continue_()
     expect(chart(app)).to_have_accessible_name(re.compile("2 Trainingstage.*47,5 kg"))
 
     tab(app, "Training")
@@ -269,7 +270,7 @@ def test_progress_11_chart_waits_for_a_save_and_a_delete(app: Page) -> None:
     app.get_by_role("dialog").get_by_role("button", name="Löschen").press("Enter")
     tab(app, "Fortschritt")  # while it is being deleted
     expect(app.get_by_text("Lädt …")).to_be_visible()
-    deleting[0].continue_()
+    first_held(app, deleting).continue_()
     expect(chart(app)).to_have_accessible_name(re.compile("Ein Trainingstag.*40 kg"))
 
 

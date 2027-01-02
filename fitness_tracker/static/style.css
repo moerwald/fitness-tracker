@@ -145,6 +145,12 @@ ol { padding-left: 1.5rem; margin: 0.5rem 0; }
 
 .toast.failed { background: #b3261e; color: #fff; }
 
+/* Below the history: how many workouts are shown, and the button for more. */
+.more { text-align: center; }
+.more p { margin: 0 0 0.5rem; }
+.more button { width: 100%; }
+.more button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+
 /* The chart of an exercise fits on the screen without scrolling. */
 main.progress:not(.weight) { padding-bottom: 0.75rem; }
 main.progress:not(.weight) .card { margin-bottom: 0; }

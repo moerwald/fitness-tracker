@@ -3,6 +3,7 @@
 import re
 import uuid
 from datetime import date, datetime, timedelta
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 from playwright.sync_api import Locator, Page, Route, expect
@@ -64,8 +65,9 @@ def reading(page: Page) -> Locator:
     return page.locator("#panel-progress").get_by_role("status")
 
 
-def hold(page: Page, url: str, method: str = "GET") -> list[Route]:
-    """Keeps the first such request back until the test lets it go on."""
+def hold(page: Page, url: str | re.Pattern[str], method: str = "GET") -> list[Route]:
+    """Keeps the first such request back until the test lets it go on. The test
+    gets it with first_held()."""
     held: list[Route] = []
 
     def keep(route: Route) -> None:
@@ -76,6 +78,19 @@ def hold(page: Page, url: str, method: str = "GET") -> list[Route]:
 
     page.route(url, keep)
     return held
+
+
+def first_held(page: Page, held: list[Route]) -> Route:
+    """The request that hold() keeps back, as soon as it is there.
+
+    Not held[0]: the request may not be sent yet, and also after expect_request()
+    for an earlier one its route may not have run yet.
+    """
+    deadline = monotonic() + 10
+    while not held:
+        assert monotonic() < deadline, "the request has not been sent"
+        page.evaluate("1")  # lets Playwright handle what has arrived meanwhile
+    return held[0]
 
 
 def tap(page: Page, x: float) -> None:

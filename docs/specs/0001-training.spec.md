@@ -64,6 +64,33 @@ Source of each rule: **User** = decided by the user. **Proposal** = suggested by
 - **When** I open the history
 - **Then** the newest day is at the top, and within one day the workout that was logged last is at the top
 
+### TRAINING-22: The history in steps of 10 (User)
+
+- **Given** an exercise with 25 workouts
+- **When** I select it
+- **Then** the server sends only the newest 10, and I see them. Below them are the text "10 von 25 Trainings" and the button "Mehr anzeigen".
+- **When** I tap it
+- **Then** the server sends only the next 10, and they appear below the others. The text is now "20 von 25 Trainings".
+- **When** no older workout is left
+- **Then** the button is not there, and the text is "25 von 25 Trainings" (Proposal)
+- **Given** an exercise with 10 workouts or fewer
+- **Then** I see neither the text nor the button, because all workouts are there (Proposal)
+- **When** there is no connection
+- **Then** I see a message. The list and my input stay, and I can tap again. (Proposal)
+- **When** I select a different exercise
+- **Then** I see its newest 10 again (Proposal)
+
+### TRAINING-23: The list does not get shorter by itself (Proposal)
+
+In these cases the server can send more than 10 workouts in one answer.
+
+- **When** I have opened more workouts, and then save, change or delete one
+- **Then** I still see at least as many as before, if there are enough
+- **When** I save a workout with an old date
+- **Then** the list goes down to this workout, so that I can see it (TRAINING-1, TRAINING-6)
+- **When** I tap an old workout in the calendar
+- **Then** the list goes down to this workout (CALENDAR-6)
+
 ### TRAINING-9: A new workout starts with the last one (User)
 
 - **Given** the newest workout of "Latzug" has the sets 40, 50 and 60 kg, each with 15 reps

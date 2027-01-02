@@ -14,14 +14,19 @@ import pytest
 from playwright.sync_api import Locator, Page, Route, expect
 
 from browser_tests.helpers import (
+    answer,
     button,
     create,
     exercise_select,
+    first_held,
     german,
     held_timers,
+    hold,
     keep_what_appears_new,
     tap_at_once,
 )
+
+GONE_INPUT = "Die Eingaben bleiben als neues Training im Formular."
 
 
 def unique(name: str) -> str:
@@ -149,7 +154,9 @@ def workouts_url(page: Page, name: str) -> str:
 
 
 def stored(page: Page, name: str) -> list[dict[str, Any]]:
-    workouts: list[dict[str, Any]] = page.request.get(workouts_url(page, name)).json()
+    """All workouts, not only the first step (TRAINING-22)."""
+    history = page.request.get(f"{workouts_url(page, name)}?limit=100000").json()
+    workouts: list[dict[str, Any]] = history["workouts"]
     return workouts
 
 
@@ -457,3 +464,433 @@ def test_device_4_own_change_after_a_lost_answer_is_no_other_device(app: Page) -
     app.get_by_role("dialog").get_by_role("button", name="Löschen").press("Enter")
     expect(app.get_by_text("Training gelöscht.")).to_be_visible()
     assert stored(app, name) == []
+
+
+# TRAINING-22 and 23: the history in steps of 10. The workout of `n` days ago
+# has 100 + n kg.
+
+STEPS = re.compile(r"/workouts\?before_day=")
+
+
+def many(page: Page, count: int) -> str:
+    """A new exercise with one workout a day, which is selected."""
+    name = create(page, *((ago, 100 + ago) for ago in range(count)))
+    exercise_select(page).select_option(label=name)
+    expect(articles(page)).to_have_count(min(count, 10))
+    return name
+
+
+def articles(page: Page) -> Locator:
+    return page.locator("#panel-training").get_by_role("article")
+
+
+def workout_of(page: Page, ago: int) -> Locator:
+    return articles(page).filter(has_text=re.compile(f"\\b{100 + ago} kg"))
+
+
+def number_of_workouts(page: Page) -> Locator:
+    return page.locator("#history-count")
+
+
+def more(page: Page) -> Locator:
+    return button(page, "Mehr anzeigen")
+
+
+def expect_history(page: Page, shown: int, total: int) -> None:
+    expect(articles(page)).to_have_count(shown)
+    expect(number_of_workouts(page)).to_have_text(f"{shown} von {total} Trainings")
+    if shown < total:
+        expect(more(page)).to_be_visible()
+    else:
+        expect(more(page)).to_be_hidden()
+
+
+def log_elsewhere(page: Page, name: str, ago: int, weight: float) -> None:
+    day = today().date() - timedelta(days=ago)
+    body = {"date": day.isoformat(), "sets": [{"weight": weight, "reps": 10}]}
+    assert page.request.post(workouts_url(page, name), data=body).ok
+
+
+def workout_seen(page: Page, name: str, ago: int) -> dict[str, Any]:
+    """The stored workout of `n` days ago, as another device has seen it."""
+    [seen] = [w for w in stored(page, name) if w["sets"][0]["weight"] == 100 + ago]
+    return seen
+
+
+def change_one_elsewhere(page: Page, name: str, ago: int, **new: object) -> None:
+    seen = workout_seen(page, name, ago)
+    body = {**seen, "shown": seen, **new}
+    assert page.request.put(f"/api/workouts/{seen['id']}", data=body).ok
+
+
+def delete_one_elsewhere(page: Page, name: str, ago: int) -> None:
+    seen = workout_seen(page, name, ago)
+    url = f"/api/workouts/{seen['id']}"
+    assert page.request.delete(url, data={"shown": seen}).ok
+
+
+def open_to_change(page: Page, ago: int) -> None:
+    workout_of(page, ago).get_by_role("button", name="Ändern").click()
+    expect(page.get_by_role("heading", name="Training ändern")).to_be_visible()
+
+
+def delete_here(page: Page, ago: int) -> None:
+    workout_of(page, ago).get_by_role("button", name="Löschen").click()
+    answer(page, "Löschen")
+
+
+def set_date(page: Page, ago: int) -> None:
+    day = today().date() - timedelta(days=ago)
+    page.get_by_label("Datum", exact=True).fill(day.isoformat())
+
+
+def test_training_22_history_comes_in_steps_of_10(app: Page) -> None:
+    many(app, 25)
+    expect_history(app, 10, 25)
+    expect(articles(app)).to_contain_text(shows(*map(str, range(100, 110))))
+
+    for shown, sent in ((20, 10), (25, 5)):
+        with app.expect_response(STEPS) as response:
+            more(app).click()
+        assert len(response.value.json()["workouts"]) == sent
+        expect_history(app, shown, 25)
+    expect(articles(app)).to_contain_text(shows(*map(str, range(100, 125))))
+
+
+@pytest.mark.parametrize("count", [9, 10])
+def test_training_22_no_text_and_no_button_up_to_10(app: Page, count: int) -> None:
+    many(app, count)
+
+    expect(number_of_workouts(app)).to_be_hidden()
+    expect(more(app)).to_be_hidden()
+
+
+def test_training_22_11_workouts_have_text_and_button(app: Page) -> None:
+    many(app, 11)
+
+    expect_history(app, 10, 11)
+
+
+def test_training_22_a_double_tap_loads_only_once(app: Page) -> None:
+    many(app, 35)
+    held = hold(app, STEPS)
+    asked: list[str] = []
+    app.on("request", lambda r: asked.append(r.url) if STEPS.search(r.url) else None)
+
+    more(app).dblclick(force=True)
+    first_held(app, held).continue_()
+
+    expect_history(app, 20, 35)
+    assert len(asked) == 1
+
+
+def test_training_22_without_a_connection_list_and_input_stay(app: Page) -> None:
+    many(app, 25)
+    app.get_by_label("Notiz (optional)").fill("noch nicht gespeichert")
+    app.route(STEPS, lambda route: route.abort())
+
+    more(app).click()
+
+    expect(app.get_by_text("Keine Verbindung")).to_be_visible()
+    expect_history(app, 10, 25)
+    expect(app.get_by_label("Notiz (optional)")).to_have_value("noch nicht gespeichert")
+    app.unroute(STEPS)
+    more(app).click()
+    expect_history(app, 20, 25)
+    expect(app.get_by_label("Notiz (optional)")).to_have_value("noch nicht gespeichert")
+
+
+def test_training_22_another_exercise_starts_with_10_again(app: Page) -> None:
+    name = many(app, 25)
+    more(app).click()
+    expect_history(app, 20, 25)
+
+    many(app, 11)
+    expect_history(app, 10, 11)
+    exercise_select(app).select_option(label=name)
+    expect_history(app, 10, 25)
+
+
+def test_training_22_late_answer_for_another_exercise_is_ignored(app: Page) -> None:
+    other = many(app, 11)
+    many(app, 25)
+    held = hold(app, STEPS)
+    more(app).click()
+
+    # The selection is disabled meanwhile: only the app itself can switch here.
+    app.evaluate(
+        """name => {
+            const tracker = Alpine.$data(document.querySelector('main'));
+            return tracker.show(tracker.exercises.find((e) => e.name === name).id);
+        }""",
+        other,
+    )
+    expect_history(app, 10, 11)
+    with app.expect_response(STEPS):
+        first_held(app, held).continue_()
+
+    expect(more(app)).not_to_have_attribute("aria-disabled", "true")
+    expect_history(app, 10, 11)
+
+
+def test_training_22_exercise_deleted_elsewhere(app: Page) -> None:
+    name = many(app, 25)
+    url = workouts_url(app, name).removesuffix("/workouts")
+    assert app.request.delete(url).ok
+
+    more(app).click()
+
+    expect(app.get_by_text("Diese Übung gibt es nicht mehr.")).to_be_visible()
+    expect(articles(app)).to_have_count(0)
+    expect(more(app)).to_be_hidden()
+
+
+def test_training_22_login_ended_elsewhere(app: Page) -> None:
+    many(app, 25)
+    app.context.clear_cookies()
+
+    more(app).click()
+
+    expect(app.get_by_label("Passwort", exact=True)).to_be_visible()
+
+
+def test_training_22_workout_added_elsewhere_appears_not_twice(app: Page) -> None:
+    name = many(app, 25)
+    # The last one that is shown gets an older date: the next step has it too.
+    older = today().date() - timedelta(days=12)
+    change_one_elsewhere(app, name, 9, date=older.isoformat())
+
+    more(app).click()
+
+    expect_history(app, 19, 25)  # 10 more were sent, one of them is shown already
+    expect(workout_of(app, 9)).to_have_count(1)
+
+
+def test_training_22_last_shown_workout_deleted_elsewhere(app: Page) -> None:
+    name = many(app, 25)
+    delete_one_elsewhere(app, name, 9)
+
+    more(app).click()
+
+    expect(workout_of(app, 10)).to_have_count(1)
+    expect(articles(app)).to_have_count(20)
+    expect(number_of_workouts(app)).to_have_text("20 von 25 Trainings")
+
+
+def test_training_22_and_23_last_shown_workout_deleted_here(app: Page) -> None:
+    many(app, 25)
+
+    delete_here(app, 9)
+
+    expect_history(app, 10, 24)
+    expect(workout_of(app, 10)).to_have_count(1)
+    more(app).click()
+    expect_history(app, 20, 24)
+
+
+def test_training_22_focus_stays_when_the_button_goes_away(app: Page) -> None:
+    many(app, 21)
+    expect(number_of_workouts(app)).to_have_attribute("aria-live", "polite")
+
+    more(app).press("Enter")
+    expect_history(app, 20, 21)
+    expect(more(app)).to_be_focused()
+    more(app).press("Enter")
+    expect_history(app, 21, 21)
+    expect(number_of_workouts(app)).to_be_focused()
+
+
+def test_training_23_save_change_and_delete_keep_the_list_long(app: Page) -> None:
+    many(app, 25)
+    more(app).click()
+    expect_history(app, 20, 25)
+
+    app.get_by_label("Gewicht (kg)").fill("200")
+    button(app, "Training speichern").click()
+    expect(app.get_by_text("Training gespeichert.")).to_be_visible()
+    expect_history(app, 20, 26)
+
+    open_to_change(app, 15)
+    app.get_by_label("Notiz (optional)").fill("schwer")
+    button(app, "Änderung speichern").click()
+    expect(workout_of(app, 15)).to_contain_text("schwer")
+    expect_history(app, 20, 26)
+
+    delete_here(app, 3)
+    expect(workout_of(app, 3)).to_have_count(0)
+    expect_history(app, 20, 25)
+
+
+def test_training_23_new_workout_with_an_old_date_is_shown(app: Page) -> None:
+    many(app, 25)
+
+    set_date(app, 15)
+    app.get_by_label("Gewicht (kg)").fill("200")
+    button(app, "Training speichern").click()
+
+    expect(workout_of(app, 100)).to_have_count(1)  # 200 kg
+    expect_history(app, 16, 26)
+    set_date(app, 90)
+    app.get_by_label("Gewicht (kg)").fill("300")
+    button(app, "Training speichern").click()
+    expect_history(app, 27, 27)
+
+
+def test_training_23_workout_changed_to_an_old_date_is_shown(app: Page) -> None:
+    many(app, 25)
+    open_to_change(app, 2)
+
+    set_date(app, 20)
+    button(app, "Änderung speichern").click()
+
+    expect(app.get_by_text("Änderung gespeichert.")).to_be_visible()
+    expect(workout_of(app, 2)).to_have_count(1)
+    expect_history(app, 21, 25)  # logged before the other one of that day
+
+
+def test_training_23_workout_in_the_form_is_not_taken_for_deleted(app: Page) -> None:
+    name = many(app, 25)
+    open_to_change(app, 9)
+    app.get_by_label("Notiz (optional)").fill("meins")
+    for weight in (201, 202, 203):  # they push it out of the first step
+        log_elsewhere(app, name, 0, weight)
+
+    button(app, "Umbenennen").click()  # any reload
+    app.get_by_label("Neuer Name").fill(unique("Neu"))
+    button(app, "Name speichern").click()
+
+    expect_history(app, 13, 28)
+    expect(app.get_by_role("heading", name="Training ändern")).to_be_visible()
+    expect(app.get_by_label("Notiz (optional)")).to_have_value("meins")
+    expect(app.get_by_text(GONE_INPUT)).to_have_count(0)
+
+
+def push_out(page: Page, name: str) -> None:
+    """Another device logs so much that an old workout falls out of the step."""
+    for weight in range(201, 213):
+        log_elsewhere(page, name, 0, weight)
+
+
+def test_device_1_old_workout_changed_elsewhere_keeps_the_input(app: Page) -> None:
+    name = many(app, 25)
+    open_to_change(app, 9)
+    app.get_by_label("Notiz (optional)").fill("meins")
+    change_one_elsewhere(app, name, 9, note="vom anderen Gerät")
+    push_out(app, name)
+
+    button(app, "Änderung speichern").click()
+
+    expect(form_message(app)).to_contain_text("inzwischen geändert")
+    expect(workout_of(app, 9)).to_contain_text("vom anderen Gerät")
+    expect(app.get_by_role("heading", name="Training ändern")).to_be_visible()
+    expect(app.get_by_label("Notiz (optional)")).to_have_value("meins")
+
+
+def test_device_2_old_workout_changed_elsewhere_is_not_deleted(app: Page) -> None:
+    name = many(app, 25)
+    change_one_elsewhere(app, name, 9, note="vom anderen Gerät")
+    push_out(app, name)
+
+    delete_here(app, 9)
+
+    expect(app.get_by_text("inzwischen geändert")).to_be_visible()
+    expect(workout_of(app, 9)).to_contain_text("vom anderen Gerät")
+    expect(app.get_by_text(GONE_INPUT)).to_have_count(0)
+
+
+def test_device_3_old_workout_deleted_elsewhere_keeps_the_input(app: Page) -> None:
+    name = many(app, 25)
+    more(app).click()
+    open_to_change(app, 15)
+    app.get_by_label("Notiz (optional)").fill("meins")
+    delete_one_elsewhere(app, name, 15)
+
+    button(app, "Änderung speichern").click()
+
+    expect(app.get_by_text(GONE_INPUT)).to_be_visible()
+    expect(app.get_by_role("heading", name="Neues Training")).to_be_visible()
+    expect(app.get_by_label("Notiz (optional)")).to_have_value("meins")
+    expect_history(app, 20, 24)
+
+
+def test_device_1_form_that_has_created_an_old_workout(app: Page) -> None:
+    many(app, 25)
+    set_date(app, 90)
+    app.get_by_label("Gewicht (kg)").fill("300")
+    lose_the_first_answer(app)
+    button(app, "Training speichern").click()
+    expect(form_message(app)).to_contain_text("Keine Verbindung")
+
+    app.get_by_label("Notiz (optional)").fill("anders")
+    button(app, "Training speichern").click()
+
+    expect(form_message(app)).to_contain_text("schon mit anderen Werten")
+    expect(app.get_by_role("heading", name="Training ändern")).to_be_visible()
+    expect_history(app, 26, 26)
+
+
+HISTORY = re.compile(r"/workouts(\?(?!before_day=).*)?$")  # not the next step
+
+
+def fail_to_load(page: Page) -> None:
+    """The history cannot be loaded, but what is sent arrives."""
+    page.route(
+        HISTORY,
+        lambda route: (
+            route.abort() if route.request.method == "GET" else route.continue_()
+        ),
+    )
+
+
+def reload_in_the_background(page: Page) -> None:
+    """As after a login while an action still runs: nothing is disabled."""
+    page.evaluate("() => { Alpine.$data(document.querySelector('main')).reload() }")
+
+
+def test_training_23_old_date_is_shown_after_loading_again(app: Page) -> None:
+    many(app, 25)
+    set_date(app, 200)
+    app.get_by_label("Gewicht (kg)").fill("300")
+    fail_to_load(app)
+    button(app, "Training speichern").click()
+    expect(button(app, "Erneut laden")).to_be_visible()
+    app.unroute(HISTORY)
+
+    button(app, "Erneut laden").click()
+
+    expect_history(app, 26, 26)
+
+
+def test_training_22_step_during_a_reload_is_ignored(app: Page) -> None:
+    many(app, 25)
+    held = hold(app, HISTORY)
+    reload_in_the_background(app)
+    reloading = first_held(app, held)
+
+    with app.expect_response(STEPS) as step:
+        more(app).click()
+    step.value.finished()
+    expect(more(app)).not_to_have_attribute("aria-disabled", "true")
+
+    expect_history(app, 10, 25)
+    reloading.continue_()
+    expect_history(app, 10, 25)
+
+
+def test_device_3_workout_opened_during_a_reload_is_not_taken_for_deleted(
+    app: Page,
+) -> None:
+    name = many(app, 25)
+    held = hold(app, HISTORY)
+    reload_in_the_background(app)
+    reloading = first_held(app, held)
+    open_to_change(app, 9)
+    app.get_by_label("Notiz (optional)").fill("meins")
+    log_elsewhere(app, name, 0, 201)  # it is not in the answer
+
+    reloading.continue_()
+
+    expect(number_of_workouts(app)).to_have_text("10 von 26 Trainings")
+    expect(app.get_by_role("heading", name="Training ändern")).to_be_visible()
+    expect(app.get_by_label("Notiz (optional)")).to_have_value("meins")
+    expect(app.get_by_text(GONE_INPUT)).to_have_count(0)

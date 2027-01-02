@@ -25,6 +25,7 @@ from browser_tests.helpers import (
     chart,
     create,
     dialog,
+    first_held,
     hold,
     open_weight,
     tab,
@@ -82,7 +83,7 @@ def test_login_1_and_2_only_the_password_is_asked_for(
     # Nothing of the app before the server has answered.
     expect(page.get_by_role("heading", name="Fitness-Tracker")).to_be_visible()
     expect(page.get_by_role("tab")).to_have_count(0)
-    waiting[0].continue_()
+    first_held(page, waiting).continue_()
     page.unroute("**/api/exercises")
 
     expect(password(page)).to_have_attribute("autocomplete", "current-password")
@@ -216,15 +217,6 @@ def test_login_5_and_7_other_tabs_hide_their_data_at_once(page: Page) -> None:
     typed.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     expect(sets(typed)).to_have_value("47,5")
     expect(password(typed)).to_be_hidden()
-
-
-def first_held(page: Page, held: list[Route]) -> Route:
-    """The request that hold() keeps back, as soon as it has been sent."""
-    deadline = monotonic() + 10
-    while not held:
-        assert monotonic() < deadline, "the request has not been sent"
-        page.evaluate("1")  # lets Playwright handle what has arrived meanwhile
-    return held[0]
 
 
 def watch(tab: Page) -> None:
@@ -436,7 +428,7 @@ def test_login_7_loading_asks_for_the_password_and_closes_a_question(
     app.wait_for_function("scrollY === 200")  # where the page was
     # The user scrolls while it loads: the page does not jump back.
     app.evaluate("scrollTo(0, 50)")
-    slow[0].continue_()
+    first_held(app, slow).continue_()
     expect(button(app, "Training speichern")).to_be_enabled()
     expect(sets(app)).to_have_value("47,5")
     expect(app.get_by_role("article")).to_have_count(1)
@@ -461,7 +453,7 @@ def test_login_7_a_refusal_that_arrives_after_the_new_login(app: Page) -> None:
 
     refusal = {"message": "Bitte melde dich an.", "password_missing": False}
     with app.expect_request(url):  # it is sent once more
-        slow[0].fulfill(status=401, json=refusal)
+        first_held(app, slow).fulfill(status=401, json=refusal)
     expect(password(app)).to_be_hidden()
     expect(chart(app)).to_be_visible()
 

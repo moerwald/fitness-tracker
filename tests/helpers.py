@@ -83,9 +83,11 @@ def log(
 
 
 def history(client: TestClient, exercise: dict[str, Any]) -> list[dict[str, Any]]:
-    response = client.get(f"/api/exercises/{exercise['id']}/workouts")
+    """All workouts, not only the first step (TRAINING-22)."""
+    url = f"/api/exercises/{exercise['id']}/workouts?limit=100000"
+    response = client.get(url)
     assert response.status_code == 200, response.text
-    workouts: list[dict[str, Any]] = response.json()
+    workouts: list[dict[str, Any]] = response.json()["workouts"]
     return workouts
 
 
