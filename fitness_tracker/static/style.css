@@ -131,8 +131,9 @@ ol { padding-left: 1.5rem; margin: 0.5rem 0; }
 main.progress:not(.weight) { padding-bottom: 0.75rem; }
 main.progress:not(.weight) .card { margin-bottom: 0; }
 
-.tabs { display: grid; grid-template-columns: repeat(3, 1fr); margin-bottom: 0.5rem; }
+.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 0.5rem; }
 .tabs button {
+  padding-inline: 0.125rem; /* so that the three words fit at 320 px */
   background: none;
   border: 0;
   border-bottom: 3px solid transparent;

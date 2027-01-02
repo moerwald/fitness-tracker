@@ -92,6 +92,7 @@ export function createCalendar() {
 
     loadAgain() {
       const { storing, missing } = this.tracker;
+      this.calendarError = ''; // "Lädt …" shows at once
       this.loadCalendar(storing, this.trainedDays !== null);
       // The other tabs may have lost the same connection.
       if (missing) this.tracker.retry();
@@ -113,17 +114,28 @@ export function createCalendar() {
       const mine = ++turn;
       if (!refresh) this.dropCalendar();
       if (storing) return;
+      // Asked for at once with the days, so that a tap does not wait twice. The
+      // first load has to wait: the days tell today.
+      const asked = this.chosenDay;
+      const early = asked ? api.listDayWorkouts(asked) : null;
+      early?.catch(() => {}); // handled where it is awaited
+      let answered = false; // the days have arrived
       try {
         const days = await api.listWorkoutDays();
         if (mine !== turn) return;
+        answered = true;
         // The answer has told the time of the server.
         this.tracker.followDay();
-        if (!this.chosenDay) {
-          this.chosenDay = this.tracker.today;
-          this.shownMonth = this.chosenDay.slice(0, 7);
+        const { today } = this.tracker;
+        // Also a day that the clock of the phone, ahead of the server, had taken
+        // for today: the server refuses it.
+        if (!this.chosenDay || this.chosenDay > today) {
+          this.chosenDay = today;
+          this.shownMonth = today.slice(0, 7);
+          this.dayWorkouts = null;
         }
         this.trainedDays = days;
-        const workouts = await api.listDayWorkouts(this.chosenDay);
+        const workouts = await (early && this.chosenDay === asked ? early : api.listDayWorkouts(this.chosenDay));
         if (mine !== turn) return;
         this.dayWorkouts = workouts;
         this.calendarError = '';
@@ -132,12 +144,11 @@ export function createCalendar() {
         const { status, message, offline } = /** @type {ApiError} */ (thrown);
         // Without a connection, what is shown stays.
         if (refresh && offline && this.dayWorkouts) return;
-        if (!refresh || !offline) this.trainedDays = null;
+        // If only the list failed, the month stays: another day can be tapped.
+        if (status === 401 || !(answered || (refresh && offline))) this.trainedDays = null;
         this.dayWorkouts = null;
         if (status === 401) return; // the page asks for the password
         this.calendarError = `Laden fehlgeschlagen. ${message}`;
-        // Deleted elsewhere: show what is really there.
-        if (status === 404) await this.tracker.reload();
       }
     },
 

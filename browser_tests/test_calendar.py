@@ -5,7 +5,8 @@ workouts of all exercises, so each test starts without any.
 """
 
 import re
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
@@ -18,6 +19,7 @@ from browser_tests.test_progress import (
     hold,
     today,
 )
+from ci.container import TEST_PASSPHRASE
 
 MONTHS = [
     "Januar",
@@ -131,6 +133,21 @@ def settle(page: Page) -> None:
     page.evaluate("new Promise((resolve) => setTimeout(resolve, 100))")
 
 
+def shift_server_time(page: Page) -> list[int]:
+    """The milliseconds that the server seems ahead, for the answer with the days.
+    The page takes "today" from that time. The test sets the number."""
+    ahead = [0]
+
+    def set_server_time(route: Route) -> None:
+        response = route.fetch()
+        time_ = int(response.headers["x-server-time"]) + ahead[0]
+        headers = {**response.headers, "x-server-time": str(time_)}
+        route.fulfill(response=response, headers=headers)
+
+    page.route("**/api/workout-days", set_server_time)
+    return ahead
+
+
 def column(page: Page, day: date) -> int:
     """0 is the column under "Mo"."""
     box = day_button(page, day).bounding_box()
@@ -190,19 +207,22 @@ def test_calendar_2_dot_on_the_days_with_a_workout(app: Page) -> None:
 
 
 def test_calendar_3_current_month_today_marked_and_no_later_one(app: Page) -> None:
+    # "Today" is the middle of last month, so that days follow it on any date.
+    now = last_month().replace(day=15)
+    noon = datetime.combine(now, time(12), UTC)
+    ahead = shift_server_time(app)
+    ahead[0] = int((noon - datetime.now(UTC)).total_seconds() * 1000)
     open_calendar(app)
 
-    expect(month_heading(app)).to_have_text(month_name(today()))
-    expect(day_button(app, today())).to_have_attribute("aria-current", "date")
+    expect(month_heading(app)).to_have_text(month_name(now))
+    expect(day_button(app, now)).to_have_attribute("aria-current", "date")
     expect(panel(app).locator("[aria-current]")).to_have_count(1)
     next_month = button(app, "Nächster Monat")
     expect(next_month).to_have_attribute("aria-disabled", "true")
     next_month.click(force=True)
-    expect(month_heading(app)).to_have_text(month_name(today()))
-    tomorrow = today() + timedelta(days=1)
-    if tomorrow.month == today().month:
-        expect(day_button(app, tomorrow)).to_be_disabled()
-    expect(day_button(app, today())).to_be_enabled()
+    expect(month_heading(app)).to_have_text(month_name(now))
+    expect(day_button(app, now + timedelta(days=1))).to_be_disabled()
+    expect(day_button(app, now)).to_be_enabled()
 
 
 def test_calendar_3_month_and_selected_day_stay(app: Page) -> None:
@@ -442,15 +462,7 @@ def test_calendar_7_waits_for_a_new_name(app: Page) -> None:
 
 
 def test_calendar_7_mark_moves_after_midnight_and_the_day_stays(app: Page) -> None:
-    later = [0]  # milliseconds that the server's clock is ahead
-
-    def set_server_time(route: Route) -> None:
-        response = route.fetch()
-        time = int(response.headers["x-server-time"]) + later[0]
-        headers = {**response.headers, "x-server-time": str(time)}
-        route.fulfill(response=response, headers=headers)
-
-    app.route("**/api/workout-days", set_server_time)
+    later = shift_server_time(app)
     open_calendar(app)
     expect(day_button(app, today())).to_have_attribute("aria-current", "date")
 
@@ -574,7 +586,9 @@ def test_calendar_9_login_ended_asks_for_the_password(app: Page) -> None:
 
     expect(app.get_by_label("Passwort")).to_be_visible()
     expect(panel(app)).to_be_hidden()
-    expect(app.get_by_role("alert")).to_have_count(0)
+    settle(app)
+    # Not by its role: the app is hidden, and the text would show after a login.
+    expect(app.get_by_text("Laden fehlgeschlagen")).to_have_count(0)
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -637,3 +651,162 @@ def test_calendar_10_keyboard_and_german_text(app: Page) -> None:
     button(app, name).press("Enter")
     expect(panel(app)).to_be_hidden()
     expect(exercise_select(app).locator("option:checked")).to_have_text(name)
+
+
+def test_calendar_8_day_ahead_of_the_server_becomes_today(app: Page) -> None:
+    name = exercise(app)
+    log(app, name, today())
+    ahead = shift_server_time(app)
+    ahead[0] = 48 * 60 * 60 * 1000  # the server refuses that day
+    open_calendar(app)
+    expect(panel(app).get_by_role("alert")).to_contain_text("in der Zukunft")
+    expect(button(app, "Vorheriger Monat")).to_be_visible()  # the month stays
+
+    ahead[0] = 0
+    button(app, "Erneut laden").click()
+
+    expect(workouts(app)).to_contain_text([name])
+    expect(day_button(app, today())).to_have_attribute("aria-pressed", "true")
+    expect(month_heading(app)).to_have_text(month_name(today()))
+    expect(app.get_by_role("alert")).to_have_count(0)
+
+
+def test_calendar_8_another_day_can_be_tapped_after_an_error(app: Page) -> None:
+    name = exercise(app)
+    day = last_month().replace(day=5)
+    log(app, name, day.replace(day=6))
+    open_calendar(app)
+    go_to(app, day)
+    broken = {"status": 500, "json": {"message": "Fehler auf dem Server."}}
+    app.route("**/api/workout-days/*", lambda route: route.fulfill(**broken))
+    day_button(app, day).click()
+    expect(panel(app).get_by_role("alert")).to_contain_text("Fehler auf dem Server.")
+    expect(month_heading(app)).to_have_text(month_name(day))
+    app.unroute("**/api/workout-days/*")
+    held = hold(app, "**/api/workout-days/*")
+
+    day_button(app, day.replace(day=6)).click()
+
+    expect(app.get_by_role("alert")).to_have_count(0)  # before the answer
+    held[0].continue_()
+    expect(workouts(app)).to_contain_text([name])
+
+
+def test_calendar_8_retry_shows_at_once_that_it_loads(app: Page) -> None:
+    # Only the list fails: the calendar stays, and with it what was loaded.
+    app.route("**/api/workout-days/*", lambda route: route.abort())
+    open_calendar(app)
+    expect(panel(app).get_by_role("alert")).to_be_visible()
+    app.unroute("**/api/workout-days/*")
+    held = hold(app, "**/api/workout-days")
+
+    button(app, "Erneut laden").click()
+
+    expect(panel(app).get_by_text("Lädt …")).to_be_visible()
+    expect(app.get_by_role("alert")).to_have_count(0)
+    held[0].continue_()
+    expect(panel(app).get_by_text(NOTHING)).to_be_visible()
+
+
+def test_calendar_4_days_and_list_are_asked_for_at_once(app: Page) -> None:
+    open_calendar(app)
+    expect(panel(app).get_by_text(NOTHING)).to_be_visible()
+    held = hold(app, "**/api/workout-days")
+
+    with app.expect_request("**/api/workout-days/*", timeout=5000):
+        day_button(app, today()).click()
+
+    held[0].continue_()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"json": []},  # no day with a workout
+        {"status": 500, "json": {"message": "Fehler auf dem Server."}},
+    ],
+)
+def test_calendar_8_late_answer_of_the_days_is_ignored(
+    app: Page, answer: dict[str, Any]
+) -> None:
+    name = exercise(app)
+    log(app, name, today())
+    open_calendar(app)
+    expect(workouts(app)).to_contain_text([name])
+    held = hold(app, "**/api/workout-days")
+    with app.expect_request("**/api/workout-days"):
+        wake(app)
+    with app.expect_response("**/api/workout-days/*") as newer:
+        wake(app)
+    newer.value.finished()
+    settle(app)
+
+    with app.expect_response("**/api/workout-days") as late:
+        held[0].fulfill(**answer)
+    late.value.finished()
+    settle(app)
+
+    expect_dot(app, today())
+    expect(workouts(app)).to_contain_text([name])
+    expect(app.get_by_role("alert")).to_have_count(0)
+
+
+def test_calendar_7_old_dots_do_not_stay_without_a_connection(app: Page) -> None:
+    name = exercise(app)
+    exercise_select(app).select_option(label=name)
+    open_calendar(app)
+    expect_dot(app, today(), False)
+    open_training(app)
+    one_set(app, "45")
+    button(app, "Training speichern").click()
+    expect(app.get_by_text("Training gespeichert.")).to_be_visible()
+    app.route("**/api/workout-days**", lambda route: route.abort())
+
+    open_calendar(app)
+
+    expect(panel(app).get_by_role("alert")).to_contain_text("Laden fehlgeschlagen.")
+    expect(day_button(app, today())).to_be_hidden()
+
+
+def test_calendar_9_new_login_loads_the_calendar_again(app: Page) -> None:
+    name = exercise(app)
+    log(app, name, today())
+    open_calendar(app)
+    expect(workouts(app)).to_contain_text([name])
+    app.context.clear_cookies()
+    day_button(app, today()).click()
+
+    app.get_by_label("Passwort").fill(TEST_PASSPHRASE)
+    button(app, "Anmelden").click()
+
+    expect(workouts(app)).to_contain_text([name])
+    expect_dot(app, today())
+
+
+def test_calendar_8_card_of_the_training_tab_is_not_in_the_calendar(
+    app: Page,
+) -> None:
+    name = exercise(app)
+    app.route("**/api/exercises/*/workouts", lambda route: route.abort())
+    exercise_select(app).select_option(label=name)
+    expect(app.get_by_role("alert")).to_contain_text("Laden fehlgeschlagen.")
+
+    open_calendar(app)
+
+    expect(panel(app).get_by_text(NOTHING)).to_be_visible()
+    expect(app.get_by_role("alert")).to_have_count(0)
+
+
+def test_calendar_10_three_tabs_fit_at_320_px(app: Page) -> None:
+    app.set_viewport_size({"width": 320, "height": 550})
+    tabs = app.get_by_role("tab")
+    row = app.get_by_role("tablist").bounding_box()
+    assert row is not None
+    edge = row["x"] + row["width"] + 0.5  # the margin of the page begins here
+    for selected in ("Training", "Fortschritt", "Kalender"):  # bold when selected
+        app.get_by_role("tab", name=selected).click()
+        for tab in tabs.all():
+            box = tab.bounding_box()
+            assert box is not None and box["x"] + box["width"] <= edge, (selected, box)
+            overflow = tab.evaluate("t => t.scrollWidth - t.clientWidth")
+            assert overflow <= 0, (selected, tab.inner_text(), overflow)

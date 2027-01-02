@@ -39,7 +39,7 @@ export function createTracker() {
     ...createAccount(),
     maxSets: MAX_SETS,
     tab: /** @type {Tab} */ ('training'),
-    storing: false, // a workout is being saved or deleted
+    storing: false, // a workout is being saved or deleted, or an exercise changed
     exercises: /** @type {Exercise[]} */ ([]),
     exercisesLoaded: false,
     selectedId: /** @type {number | null} */ (null),
