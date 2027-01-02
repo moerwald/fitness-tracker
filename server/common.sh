@@ -48,10 +48,25 @@ update_step() (
   exec /usr/bin/python3 -B -m fitness_tracker.update "$@"
 )
 
-# Waits for a running update, then keeps others out until this script ends.
-lock_app() {
+# Waits for a running update, then keeps others out until this script ends or
+# runs "unlock".
+lock() {
   exec 9>>"$FT_LOCK"
   flock -w 900 9 || die "An update or a restore is running. Try again later."
+}
+
+unlock() { exec 9>&-; }
+
+update_pending() {
+  [[ -e ${FITNESS_TRACKER_STATE_DIR:-/var/lib/fitness-tracker}/update.json ]]
+}
+
+# Before the app or its data is replaced. An update that is not finished would
+# later put back older data over what comes now.
+lock_app() {
+  lock
+  ! update_pending ||
+    die "An update is not finished and could not be now (journalctl -u fitness-tracker-recover). Try again later."
 }
 
 # The number of commits that the app is built from, so that a night never puts an

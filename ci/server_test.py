@@ -111,10 +111,12 @@ elif name == "curl":
             sys.exit(22)
         print("<title>Fitness-Tracker</title>")
 elif name == "docker":
-    if args[:1] == ["pull"]:
+    if args[:1] == ["compose"] and state.get("compose_fails"):
+        sys.exit("docker compose fails")
+    if args[:3] == ["buildx", "imagetools", "inspect"]:
         if not state["registry"]:
             sys.exit("no route to host")
-        print("Digest: sha256:" + "b" * 64)
+        print("sha256:" + "b" * 64)
     if args[:2] == ["image", "inspect"]:
         # The published image is the one that runs: nothing to install.
         labels = {{"io.github.moerwald.fitness-tracker.build": "0",
@@ -344,6 +346,14 @@ def hold(seconds: float, *locks: str) -> "subprocess.Popen[str]":
     assert holder.stdout and holder.stdout.readline() == "held\n"
     holder.stdout.close()
     return holder
+
+
+def pending_update() -> None:
+    """As after an update that was interrupted while it tried the new version."""
+    version = {"ref": "fitness-tracker:id-a", "id": "sha256:" + "a" * 64, "build": 1}
+    state = {"phase": "trial", "old": version, "new": version, "kept": "kept"}
+    UPDATE_STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (UPDATE_STATE / "update.json").write_text(json.dumps(state))
 
 
 def hold_flock(seconds: int, lock: str) -> "subprocess.Popen[str]":
@@ -926,7 +936,9 @@ class Update(Server):
         return run("bash", str(REPO / "server/update.sh"), env=env)
 
     def pulls(self) -> list[str]:
-        return self.calls("docker pull")
+        """Also the questions for the newest digest."""
+        found = self.calls("docker")
+        return [x for x in found if " pull " in x or "imagetools" in x]
 
     def test_host_20_the_newest_scripts_and_the_published_image(self) -> None:
         result = self.update()
@@ -934,13 +946,19 @@ class Update(Server):
         self.assertEqual(0, result.returncode, result.stdout)
         self.assertEqual("second", git(REPO, "log", "-1", "--format=%s"))
         self.assertIn("these are the new scripts", result.stdout)
-        image = "docker pull ghcr.io/moerwald/fitness-tracker"
-        # The tag only to find the newest one, then its digest (HOST-19).
-        by_digest = f"{image}@sha256:{'b' * 64}"
-        self.assertEqual([f"{image}:latest", by_digest], self.pulls())
+        image = "ghcr.io/moerwald/fitness-tracker"
+        # The tag only to ask for the newest digest, then only that (HOST-19).
+        asked = (
+            "docker buildx imagetools inspect --format {{.Manifest.Digest}}"
+            f" {image}:latest"
+        )
+        by_digest = f"docker pull {image}@sha256:{'b' * 64}"
+        self.assertEqual([asked, by_digest], self.pulls())
         self.assertTrue((REPO / ".env").exists())
         for call in self.calls("docker"):
-            self.assertNotRegex(call, r"\b(down|volume)\b|compose build|--build ")
+            self.assertNotRegex(
+                call, r"\bdown\b|volume (rm|prune)|compose build|--build "
+            )
         # The server files of an existing server get what part 3 needs.
         self.assertEqual(REPO / "server/update.sh", VERSION_COMMAND.resolve())
         self.assertTrue(RECOVER_TIMER.exists())
@@ -972,6 +990,38 @@ class Update(Server):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("nothing was installed", result.stdout)
         self.assertEqual([], self.pulls())
+
+    def test_host_22_a_failed_backup_with_a_pending_update_says_so(self) -> None:
+        values = dict.fromkeys(
+            ("daily_bucket", "monthly_bucket", "key_id", "application_key"), "x"
+        )
+        values |= {"endpoint": "http://127.0.0.1:1", "public_key": "age1x"}
+        BACKUP_CONFIG.parent.mkdir(exist_ok=True)
+        BACKUP_CONFIG.write_text(json.dumps(values))
+        pending_update()
+        self.state(compose_fails=True)
+
+        result = self.update(BACKUP_WAIT_FACTOR="0.01")
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("the app may be stopped", result.stdout.lower())
+        self.assertNotIn("keeps running", result.stdout.partition("STOPPED:")[2])
+
+    def test_host_21_the_files_do_not_change_under_a_running_update(self) -> None:
+        holder = hold_flock(6, "/run/fitness-tracker.lock")
+        self.addCleanup(holder.wait)
+        command = subprocess.Popen(
+            ["bash", str(REPO / "server/update.sh")],
+            env={**os.environ, "APP_WAIT_SECONDS": "2"},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(command.wait)
+        time.sleep(3)
+
+        self.assertEqual("first", git(REPO, "log", "-1", "--format=%s"))
+        command.wait(60)
+        self.assertEqual("second", git(REPO, "log", "-1", "--format=%s"))
 
     def test_host_21_the_night_changes_no_server_file(self) -> None:
         self.setup_script("no")
@@ -1430,6 +1480,32 @@ class Backup(Server):
         self.assertNotEqual(0, night.returncode)
         self.assertIn("No backup, so no update", night.stdout)
         self.assertEqual([], self.calls("docker pull"))
+
+    def test_host_22_no_restore_and_no_setup_while_an_update_is_pending(
+        self,
+    ) -> None:
+        """It would later put older data over what they bring."""
+        self.setup_with_backup()
+        pending_update()
+        self.state(compose_fails=True)  # so that "recover" cannot finish it
+        (FAKE / "calls").unlink()
+
+        dialog = [("Number of the backup", "")]  # never shown, if all is well
+        code, output = in_terminal([str(RESTORE_COMMAND)], dialog)
+        setup = self.setup_script("no")
+
+        self.assertNotEqual(0, code, output)
+        self.assertIn("An update is not finished", output)
+        self.assertNotEqual(0, setup.returncode)
+        self.assertIn("An update is not finished", setup.stdout)
+        self.assertEqual([], [x for x in self.calls("docker") if "up --" in x])
+
+    def test_host_20_a_new_env_file_of_the_setup_is_readable(self) -> None:
+        command = f"umask 077; exec bash {REPO}/server/setup.sh"
+
+        run("bash", "-c", command, stdin="no\n")
+
+        self.assertEqual("644 0", rights(REPO / ".env"))
 
     def test_host_22_a_restore_waits_for_a_running_update(self) -> None:
         self.setup_with_backup()

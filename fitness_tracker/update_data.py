@@ -3,15 +3,20 @@ file into "python -" in a container of the version that ran before the update, s
 it uses the standard library only and imports nothing of the app. The app is
 stopped while it changes the database.
 
-    keep NAME            a consistent copy of the database, next to it
-    restore NAME         the database is that copy again; sessions stay
+    room BYTES           "ok" if there is space to keep and put back the data
+    keep NAME            a consistent copy of the database, in /kept
+    restore NAME         the database is that copy again; what differs from it is
+                         kept first, and its name is printed
     compare NAME KNOWN   is all data of the copy still there, unchanged?
     session-add HASH     a login for the check of a new version
     session-remove HASH
     clean DAYS           delete copies of updates that are older
+
+/kept is a volume that no version of the app mounts, only these steps.
 """
 
 import os
+import shutil
 import sqlite3
 import sys
 import time
@@ -21,6 +26,7 @@ from pathlib import Path
 
 KEPT = ".before-update-"
 STAMP = "%Y%m%dT%H%M%S.%fZ"
+FOLDER = Path("/kept")
 
 
 def write(target: Path, data: bytes) -> None:
@@ -52,12 +58,35 @@ def keep(database: Path, kept: Path) -> None:
         write(kept, copy.serialize())
 
 
-def restore(database: Path, kept: Path) -> None:
+def keep_replaced(database: Path) -> str:
+    """The database that going back is about to replace, whatever its state."""
+    name = f"{database.name}{KEPT}{datetime.now(UTC).strftime(STAMP)}_replaced"
+    try:
+        keep(database, FOLDER / name)
+    except sqlite3.Error:  # damaged: byte for byte
+        write(FOLDER / name, database.read_bytes())
+    return name
+
+
+def restore(database: Path, kept: Path) -> str:
+    """Returns where it has kept what it replaced, "" if nothing differed."""
     data = kept.read_bytes()
-    # First: SQLite would apply a journal of the new version to the old data.
-    for suffix in ("-journal", "-wal", "-shm"):
-        database.with_name(database.name + suffix).unlink(missing_ok=True)
-    write(database, data)
+    with closing(open_existing(kept)) as before:
+        version = before.execute("PRAGMA user_version").fetchone()[0]
+    # Also a schema that moved on counts: the old version could not use it.
+    differs = compare(database, kept, version)
+    # Saved by somebody, such as after "docker compose up" by hand, or damaged.
+    replaced = keep_replaced(database) if differs and database.is_file() else ""
+    try:
+        # First: SQLite would apply a journal of the new version to the old data.
+        for suffix in ("-journal", "-wal", "-shm"):
+            database.with_name(database.name + suffix).unlink(missing_ok=True)
+        write(database, data)
+    except OSError:
+        # A full disk: nothing differs, so the old version can use what is there.
+        if differs:
+            raise
+    return replaced
 
 
 def columns(conn: sqlite3.Connection, table: str) -> list[str]:
@@ -111,10 +140,14 @@ def session(database: Path, sql: str, values: tuple[object, ...]) -> None:
         conn.execute(sql, values)
 
 
+def room(database: Path, margin: int) -> bool:
+    return shutil.disk_usage(FOLDER).free >= 3 * database.stat().st_size + margin
+
+
 def clean(database: Path, days: int) -> None:
     """By the time in the name, which a copy of the volume does not change."""
     oldest = datetime.now(UTC) - timedelta(days=days)
-    for file in database.parent.glob(f"{database.name}{KEPT}*"):
+    for file in FOLDER.glob(f"{database.name}{KEPT}*"):
         stamp = file.name.partition(KEPT)[2].split("_")[0]
         try:
             made = datetime.strptime(stamp.removesuffix(".unfinished"), STAMP)
@@ -128,12 +161,14 @@ def clean(database: Path, days: int) -> None:
 def main() -> None:
     database = Path(os.environ["FITNESS_TRACKER_DB"]).resolve()
     match sys.argv[1:]:
+        case ["room", margin]:
+            print("ok" if room(database, int(margin)) else "full")
         case ["keep", name]:
-            keep(database, database.parent / name)
+            keep(database, FOLDER / name)
         case ["restore", name]:
-            restore(database, database.parent / name)
+            print(restore(database, FOLDER / name))
         case ["compare", name, known]:
-            print(compare(database, database.parent / name, int(known)) or "same")
+            print(compare(database, FOLDER / name, int(known)) or "same")
         case ["session-add", token_hash]:
             session(
                 database,

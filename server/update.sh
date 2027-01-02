@@ -11,6 +11,8 @@ source "$REPO/server/common.sh"
 # The code of main, into this folder. Only these scripts run from it.
 get_code() {
   say "Getting the newest version of main"
+  # Not under a running update, which reads these files.
+  lock
   local unchanged="Nothing changed, the app keeps running." changed ahead
   # Before the checkout: it must not mix with, or drop, work done on this server.
   changed=$(git status --porcelain --untracked-files=no) ||
@@ -32,6 +34,7 @@ get_code() {
   git checkout --quiet -B main origin/main ||
     die "Could not switch to the newest code (see above). $unchanged"
   git log -1 --format='Server files from %h %s'
+  unlock
 }
 
 main() {
@@ -53,8 +56,11 @@ main() {
   update_step recover || true
   if backup_configured; then
     say "Backup"
-    "$REPO/server/backup.sh" now ||
+    "$REPO/server/backup.sh" now || {
+      ! update_pending ||
+        die "The backup failed, and an update is not finished (see above). The app may be stopped."
       die "The backup failed (see above), so nothing was installed. The app keeps running."
+    }
   else
     backup_warning
     echo "This update goes on without one. The night installs no update without a backup."

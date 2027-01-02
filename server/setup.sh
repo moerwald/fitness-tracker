@@ -254,7 +254,10 @@ start_app() {
   # Keeps other lines of .env. No secret is in it.
   local rest=''
   [[ ! -f .env ]] || rest=$(grep -v '^FITNESS_TRACKER_HOST=' .env || true)
+  local new=''
+  [[ -f .env ]] || new=1
   printf '%s\n' ${rest:+"$rest"} "FITNESS_TRACKER_HOST=$NAME" >.env
+  [[ -z $new ]] || chmod 644 .env # whatever the umask is
   if runs_published_image; then
     # A build from this code could be older than what runs.
     docker compose up --detach --no-build
@@ -266,7 +269,7 @@ start_app() {
     docker compose logs --tail 50 app
     die "The app does not answer. The firewall was not changed."
   }
-  exec 9>&- # the backup and the timers need the lock
+  unlock # the backup and the timers need the lock
 }
 
 serve_https() {

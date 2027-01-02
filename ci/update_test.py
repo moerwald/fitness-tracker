@@ -75,11 +75,20 @@ IDENTITY = [
 ]
 
 # A docker that can cut the power: KILL="before:<words>" or "after:<words>" ends
-# the update at the first command with these words. At the start of the check of
-# a new version it also notes whether somebody could save something.
+# the update at the first command with these words. FAIL="<words>" lets such a
+# command fail, FAIL_ONCE only the first one. FAULT="kill" or "stop" ends the
+# container of the check from outside. It notes every command, and at the start
+# of the check of a new version whether somebody could save something.
 DOCKER = f"""#!/usr/bin/python3
 import os, signal, socket, subprocess, sys
 line = " ".join(sys.argv[1:])
+open("{WORK}/docker-calls", "a").write(line + "\\n")
+once = os.environ.get("FAIL_ONCE")
+if once and once in line and not os.path.exists("{WORK}/killed"):
+    open("{WORK}/killed", "w").close()
+    sys.exit("failed, as the test wants")
+if os.environ.get("FAIL") and os.environ["FAIL"] in line:
+    sys.exit("failed, as the test wants")
 when, _, words = os.environ.get("KILL", "").partition(":")
 hit = words and words in line and not os.path.exists("{WORK}/killed")
 def kill():
@@ -89,6 +98,8 @@ def kill():
 if hit and when == "before":
     kill()
 code = subprocess.run(["/usr/local/bin/docker", *sys.argv[1:]]).returncode
+if line.startswith("port ") and os.environ.get("FAULT"):
+    subprocess.run(["/usr/local/bin/docker", os.environ["FAULT"], sys.argv[2]])
 if line.startswith("port "):
     with socket.socket() as probe:
         refused = probe.connect_ex(("127.0.0.1", {APP_PORT}))
@@ -111,6 +122,8 @@ if args[0] == "sign":
                     "--use-signing-config=false", *args[1:]])
 if args[:-1] != ["verify", *{IDENTITY!r}] or "@sha256:" not in args[-1]:
     sys.exit("not the identity of the pipeline of main: " + " ".join(args))
+if os.environ.get("VERIFY_FAILS"):
+    sys.exit("no connection, as the test wants")
 os.execv(real, [real, "verify", "--key", keys + "/main.pub",
                 "--insecure-ignore-tlog", args[-1]])
 """
@@ -130,8 +143,29 @@ with sqlite3.connect("/data/fitness-tracker.db") as conn:
 os.execv("/app/.venv/bin/uvicorn", ["uvicorn", "--factory",
     "fitness_tracker.app:create_app", "--host", "0.0.0.0", "--port", "8000"])
 """
+# A version that deletes all that it can reach.
+WIPES = """import os, pathlib
+for folder in ("/data", "/kept"):
+    for file in pathlib.Path(folder).glob("*"):
+        file.unlink()
+os.execv("/app/.venv/bin/uvicorn", ["uvicorn", "--factory",
+    "fitness_tracker.app:create_app", "--host", "0.0.0.0", "--port", "8000"])
+"""
+# Its check passes. At the real start it destroys the database and ends.
+BREAKS = """import os
+if os.path.exists("/data/started"):
+    with open("/data/fitness-tracker.db", "r+b") as file:
+        file.write(b"x" * 200)
+    raise SystemExit("broken")
+open("/data/started", "w").close()
+os.execv("/app/.venv/bin/uvicorn", ["uvicorn", "--factory",
+    "fitness_tracker.app:create_app", "--host", "0.0.0.0", "--port", "8000"])
+"""
 KINDS = {
     "good": "",
+    "cannot-start": 'CMD ["/nothing-there"]',
+    "wipes": 'COPY wipes.py /app/start.py\nCMD ["python", "/app/start.py"]',
+    "breaks": 'COPY breaks.py /app/start.py\nCMD ["python", "/app/start.py"]',
     "does-not-start": 'CMD ["false"]',
     "damages": 'COPY damages.py /app/start.py\nCMD ["python", "/app/start.py"]',
     "starts-once": 'COPY once.py /app/start.py\nCMD ["python", "/app/start.py"]',
@@ -188,10 +222,12 @@ def compose(*args: str, **options: Any) -> str:
 build_number = 10  # of the last one that was made
 
 
-def image_of(kind: str, build: int, needs: int = 1) -> str:
+def image_of(kind: str, build: int | str, needs: int = 1) -> str:
     folder = Path(tempfile.mkdtemp(dir=WORK))
     (folder / "damages.py").write_text(DAMAGES)
     (folder / "once.py").write_text(ONLY_ONCE)
+    (folder / "wipes.py").write_text(WIPES)
+    (folder / "breaks.py").write_text(BREAKS)
     (folder / "migration.py").write_text(f"\n{MIGRATION}\n")
     (folder / "Dockerfile").write_text(f"FROM fitness-tracker\n{KINDS[kind]}\n")
     name = "io.github.moerwald.fitness-tracker"
@@ -199,7 +235,7 @@ def image_of(kind: str, build: int, needs: int = 1) -> str:
     labels = (
         f"{name}.build={build}",
         f"{name}.server-files={needs}",
-        f"org.opencontainers.image.revision={build:040x}",
+        f"org.opencontainers.image.revision={build_number:040x}",
     )
     options = [x for label in labels for x in ("--label", label)]
     docker(
@@ -220,6 +256,35 @@ def publish(kind: str, build: int = 0, needs: int = 1, sign_as: str = "main") ->
     env = {"COSIGN": str(BIN / "cosign"), "SIGN_AS": sign_as}
     output = must(str(SOURCE / "ci/publish.sh"), tag, PUBLISHED, env=env)
     return output.split("digest: ")[1].split()[0]
+
+
+def push_as_latest(label: str, signed: bool) -> None:
+    """An image whose build number is `label`, put there past publish.sh."""
+    tag = image_of("good", label)
+    docker("tag", tag, f"{PUBLISHED}:latest")
+    output = docker("push", f"{PUBLISHED}:latest")
+    if signed:
+        digest = output.split("digest: ")[1].split()[0]
+        must(str(BIN / "cosign"), "sign", "--yes", f"{PUBLISHED}@{digest}")
+
+
+def in_kept(script: str) -> str:
+    """Python in a container with the volume of the kept copies."""
+    volume = f"{PROJECT}-kept:/kept"
+    once = ["run", "--rm", "--volume", volume, "--entrypoint", "python"]
+    return docker(*once, "fitness-tracker", "-c", script)
+
+
+def kept_files() -> list[str]:
+    return in_kept("import os; print(*os.listdir('/kept'))").split()
+
+
+def docker_calls() -> str:
+    """Since the last call of this."""
+    file = WORK / "docker-calls"
+    calls = file.read_text() if file.exists() else ""
+    file.unlink(missing_ok=True)
+    return calls
 
 
 def latest() -> str:
@@ -355,6 +420,32 @@ def test_host_18_publish_moves_latest_only_forwards(server: Server) -> None:
     check(f"sign --yes {PUBLISHED}@{again}" in calls, "signed another image")
 
 
+def test_host_18_publish_believes_only_what_main_signed(server: Server) -> None:
+    pwned = WORK / "pwned"
+    # Bash arithmetic would run this.
+    hostile = f"x[$(touch {pwned})]"
+    for label, signed in (
+        (hostile, False),
+        (hostile, True),
+        ("9999999999999999999999", True),
+        ("abc", True),
+        ("1000000", False),  # a good number, but not from main
+    ):
+        push_as_latest(label, signed)
+        new = publish("good")
+        check(not pwned.exists(), f"{label}: a label was run")
+        check(latest() == new, f"{label}, signed {signed}: not published over it")
+
+
+def test_host_18_publish_stops_if_it_cannot_check_latest(server: Server) -> None:
+    before = latest()
+    tag = image_of("good", 1)
+    env = {"COSIGN": str(BIN / "cosign"), "VERIFY_FAILS": "1"}
+    result = run(str(SOURCE / "ci/publish.sh"), tag, PUBLISHED, env=env)
+    check(result.returncode != 0, result.stdout)
+    check(latest() == before, "an older version replaced 'latest' without a check")
+
+
 def test_host_20_the_command_updates_a_server_of_part_2(server: Server) -> None:
     """Also: without a backup it says so, and goes on (HOST-19 is for the night)."""
     publish("good")
@@ -406,13 +497,25 @@ def test_host_23_the_command_shows_the_version_and_when(server: Server) -> None:
     check(f"Version {build_number}" in output, output)
     check(installed["at"] and installed["at"] in output, output)
     check(installed["digest"] in output, output)
+    # The command only reads.
+    noted = STATE / "installed.json"
+    text = noted.read_text()
+    noted.unlink()
+    code, output = server.update("version")
+    check(code == 0 and not noted.exists(), f"it wrote: {output}")
+    noted.write_text(text)
 
 
 def test_host_19_nothing_new_keeps_the_app_running(server: Server) -> None:
     before = container()
+    docker_calls()
+    verified = (WORK / "cosign-calls").read_text()
     code, output = server.update("night")
     check(code == 0, output)
     check(container() == before, "the app was replaced without a new version")
+    # Only the digest is asked for.
+    check("pull " not in docker_calls(), "an image was loaded")
+    check((WORK / "cosign-calls").read_text() == verified, "checked again")
     check(server.pings() == ["/ping/update"], "no OK although all is well")
 
 
@@ -458,7 +561,10 @@ def test_host_19_an_image_that_is_not_from_main_is_not_installed(
 ) -> None:
     # Signed, but by another identity. The stand-in for it is another key.
     publish("good", sign_as="other")
+    docker_calls()
     assert_refused(server, "other signer", "NOT proven")
+    # Checked before it is loaded.
+    check(f"pull {PUBLISHED}@" not in docker_calls(), "loaded without proof")
     # Not signed at all.
     tag = image_of("good", build_number + 1)
     docker("tag", tag, f"{PUBLISHED}:latest")
@@ -507,6 +613,136 @@ def test_host_22_a_version_that_does_not_start(server: Server) -> None:
     bad_version(server, "does-not-start", "does not start")
 
 
+def test_host_22_a_version_whose_program_cannot_be_started(server: Server) -> None:
+    bad_version(server, "cannot-start", "does not start")
+
+
+def test_host_22_a_version_that_deletes_all_it_can_reach(server: Server) -> None:
+    # Also the place in the volume of the app where copies could be.
+    bad_version(server, "wipes", "the rows of the table")
+
+
+def test_host_22_a_version_that_destroys_the_data_at_its_real_start(
+    server: Server,
+) -> None:
+    before = set(kept_files())
+    bad_version(server, "breaks", "does not answer")
+    new = set(kept_files()) - before
+    check([x for x in new if x.endswith("_replaced")], f"damaged file gone: {new}")
+    compose("exec", "-T", "app", "rm", "/data/started")
+
+
+def test_host_22_a_fault_of_docker_is_not_a_bad_version(server: Server) -> None:
+    server.pings()
+    old = running()
+    digest = publish("good")
+    running_check = "{{.State.Running}} " + f"{PROJECT}-trial"
+    for what, env in (
+        ("killed from outside", {"FAULT": "kill"}),
+        ("stopped with docker", {"FAULT": "stop"}),
+        ("inspect fails", {"FAIL": running_check}),
+    ):
+        code, output = server.update("night", **env)
+        check(code != 0 and "did not finish" in output, f"{what}: {output}")
+        check(running() == old, f"{what}: not the old version")
+        server.assert_all_is_there(what)
+        check(server.pings() == ["/ping/update/fail"], f"{what}: no 'failed'")
+        check(digest not in (server.state("bad.json") or []), f"{what}: noted bad")
+    code, output = server.update("night")
+    check(code == 0 and running() == str(build_number), f"not tried: {output}")
+    server.pings()
+
+
+def test_host_22_a_failed_command_after_the_check_is_made_up_for(
+    server: Server,
+) -> None:
+    server.pings()
+    publish("good")
+    code, output = server.update("night", FAIL_ONCE="compose up --detach")
+    check(code == 0 and running() == str(build_number), output)
+    check("did not finish" not in output, f"says it failed: {output}")
+    check(server.pings() == ["/ping/update"], "the new version runs: OK")
+
+
+def test_host_24_a_failed_cleaning_is_not_a_failed_update(server: Server) -> None:
+    server.pings()
+    publish("good")
+    code, output = server.update("night", FAIL="image ls")
+    check(code == 0 and running() == str(build_number), output)
+    check("not deleted this time" in output, output)
+    check(server.pings() == ["/ping/update"], "the update went well")
+
+
+def test_host_22_a_nearly_full_disk_keeps_the_app_running(server: Server) -> None:
+    server.pings()
+    publish("good")
+    before = container()
+    code, output = server.update("night", FITNESS_TRACKER_FREE_BYTES=str(10**15))
+    check(code != 0 and "nearly full" in output, output)
+    check(container() == before, "the app was stopped")
+    check(server.pings() == ["/ping/update/fail"], "no 'failed'")
+    server.assert_all_is_there("full disk")
+
+
+def test_host_22_recover_starts_the_old_version_without_writing_env(
+    server: Server,
+) -> None:
+    old = running()
+    publish("good")
+    server.update("night", KILL="after:compose stop app")
+    # As on a full disk: .env cannot be written. Nothing in it has to change.
+    (REPO / ".env.new").mkdir()
+    code, output = server.update("recover")
+    (REPO / ".env.new").rmdir()
+    check(running() == old, output)
+    server.assert_all_is_there("no writing")
+    server.pings()
+
+
+def test_host_22_what_was_saved_during_a_pending_update_is_kept(
+    server: Server,
+) -> None:
+    publish("good")
+    server.update("night", KILL="after:port ")
+    # Somebody starts the app by hand, and uses it.
+    compose("up", "--detach", "--no-build")
+    wait_for_app()
+    request("/api/body-weights", {"date": "2026-12-28", "weight": 79.5})
+    before = set(kept_files())
+    code, output = server.update("recover")
+    new = [x for x in set(kept_files()) - before if x.endswith("_replaced")]
+    check(len(new) == 1, f"nothing kept: {output}")
+    check(f"kept as {new[0]}" in output and "all data" not in output, output)
+    count = (
+        "import sqlite3; c = sqlite3.connect('/kept/{}');"
+        "print(c.execute('select count(*) from body_weight').fetchone()[0])"
+    )
+    check(in_kept(count.format(new[0])) == "2", "the new entry is not in the file")
+    server.assert_all_is_there("saved while pending")
+    server.pings()
+
+
+def test_host_24_old_kept_data_goes_also_without_a_new_version(
+    server: Server,
+) -> None:
+    old = plant_old_kept_data()
+    closed = f"127.0.0.1:{CLOSED_PORT}/app"
+    server.update("night", FITNESS_TRACKER_REGISTRY_IMAGE=closed)
+    check(not [x for x in kept_files() if x.startswith(old)], "old kept data stays")
+    plant_old_kept_data()
+    publish("good", sign_as="other")
+    server.update("night")
+    check(not [x for x in kept_files() if x.startswith(old)], "stays after refusal")
+    server.pings()
+
+
+def plant_old_kept_data() -> str:
+    old = "fitness-tracker.db.before-update-20200101T000000.000000Z"
+    make = f"open('/kept/{old}', 'w').close();open('/kept/{old}_accepted','w').close()"
+    in_kept(make)
+    return old
+
+
 def test_host_22_a_version_that_damages_the_data(server: Server) -> None:
     bad_version(server, "damages", "the rows of the table workout_set")
 
@@ -528,12 +764,39 @@ def test_host_22_a_bad_version_is_not_tried_again_at_night(server: Server) -> No
     code, output = server.update("night")
     check(code == 0 and "failed before" in output, output)
     check(container() == before, "tried again at night")
-    check(server.pings() == ["/ping/update"], "nothing to do is OK")
+    check(server.pings() == [], "neither OK nor a second 'failed'")
     # By hand it is tried again.
     code, output = server.update("now")
     check(code != 0 and "Trying the new version" in output, output)
     server.assert_all_is_there("by hand")
     server.pings()
+
+
+def test_host_23_no_ok_until_a_failed_version_or_a_newer_one_is_installed(
+    server: Server,
+) -> None:
+    server.pings()
+    publish("does-not-start")
+    server.update("night")
+    check(server.pings() == ["/ping/update/fail"], "no 'failed'")
+    for night in (1, 2):
+        code, output = server.update("night")
+        check(code == 0 and server.pings() == [], f"night {night}: {output}")
+    publish("good")  # a newer one
+    for night in (1, 2):
+        code, output = server.update("night")
+        check(server.pings() == ["/ping/update"], f"night {night} after: {output}")
+    # The same version, which works when tried by hand.
+    digest = publish("good")
+    (STATE / "bad.json").write_text(json.dumps([digest]))
+    server.update("night")
+    check(server.pings() == [], "OK although the newest version is not installed")
+    code, output = server.update("now")
+    check(code == 0 and running() == str(build_number), output)
+    check(server.pings() == ["/ping/update"], "no OK after it was installed")
+    server.update("night")
+    check(server.pings() == ["/ping/update"], "no OK in the night after")
+    server.assert_all_is_there("no OK")
 
 
 def kill_and_recover(server: Server, kill: str, command: str, phase: str) -> None:
@@ -626,11 +889,9 @@ def test_host_24_only_two_images_and_no_old_kept_data(server: Server) -> None:
     for tag in (f"{LOCAL}-version", f"{PUBLISHED}:latest"):
         run("/usr/local/bin/docker", "image", "rm", tag)
     check(found == keep, f"images: {found}, kept {keep}")
-    old = "fitness-tracker.db.before-update-20200101T000000.000000Z"
-    make = f"open('/data/{old}', 'w').close(); open('/data/{old}_accepted','w').close()"
-    compose("exec", "-T", "app", "python", "-c", make)
+    old = plant_old_kept_data()
     server.update("night")
-    files = compose("exec", "-T", "app", "ls", "/data").split()
+    files = kept_files()
     check(not [x for x in files if x.startswith(old)], f"old kept data: {files}")
     check([x for x in files if ".before-update-" in x], f"new kept data gone: {files}")
 
@@ -699,6 +960,7 @@ def prepare(server: Server) -> None:
         FITNESS_TRACKER_COSIGN=str(BIN / "cosign"),
         FITNESS_TRACKER_BACKUP_CONFIG=str(WORK / "backup.json"),
         APP_WAIT_SECONDS="10",
+        VERIFY_AGAIN_SECONDS="0",
         BACKUP_WAIT_FACTOR="0.01",
     )
     for name in ("main", "other"):
@@ -741,6 +1003,7 @@ def remove_all() -> None:
     if (REPO / "compose.yaml").exists():
         env = {"FITNESS_TRACKER_IMAGE": f"{LOCAL}:latest"}
         run(docker_, "compose", "-p", PROJECT, "down", "--volumes", cwd=REPO, env=env)
+    run(docker_, "volume", "rm", f"{PROJECT}-kept")
     columns = "{{.Repository}}:{{.Tag}}"
     for name in (LOCAL, f"{LOCAL}-version", PUBLISHED):
         listed = run(docker_, "image", "ls", "--digests", "--format",
