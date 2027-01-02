@@ -5,8 +5,10 @@ name: fitness-tracker
 services:
   app:
     build: .
-    image: fitness-tracker
-    pull_policy: never # built here, never downloaded
+    # A server notes here (.env) the published version that it has checked and
+    # downloaded itself (fitness_tracker/update.py). Otherwise it is built here.
+    image: ${FITNESS_TRACKER_IMAGE:-fitness-tracker}
+    pull_policy: never # compose never downloads
     environment:
       # The name of the server's address, such as fitness.tail1234.ts.net
       # (HOST-3). The setup of a server writes it to .env. Empty: this computer.

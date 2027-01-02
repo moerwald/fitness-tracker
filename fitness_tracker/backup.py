@@ -82,6 +82,9 @@ class Config:
     public_key: str = ""
     ping_url: str = ""
     fail_url: str = ""
+    # For updates (HOST-23). Empty on a server from before.
+    update_ping_url: str = ""
+    update_fail_url: str = ""
 
     def storage(self) -> Storage:
         return Storage(self.endpoint, self.key_id, self.application_key)
@@ -212,12 +215,14 @@ def decrypt(data: bytes, identity: str) -> bytes:
 # The message service.
 
 
-def ping(url: str) -> bool:
-    """A request without any data (HOST-15). The address is a secret, so nothing
-    of an error is shown that could hold it."""
+def ping(url: str, text: str = "") -> bool:
+    """A request without any data (HOST-15); `text` only says why an update
+    failed. The address is a secret, so nothing of an error is shown that could
+    hold it."""
 
     def once() -> None:
-        with open_url(urllib.request.Request(url), PING_SECONDS) as response:
+        request = urllib.request.Request(url, data=text.encode() if text else None)
+        with open_url(request, PING_SECONDS) as response:
             response.read()
 
     try:
@@ -509,6 +514,16 @@ def _public_key(value: str) -> str:
     return value
 
 
+def _fail_url(ping_url: str, before: str, what: str) -> str:
+    """Where 'failed' is reported. Healthchecks.io adds /fail to the address."""
+    if not ping_url:
+        return ""
+    if urlsplit(ping_url).hostname == "hc-ping.com":
+        return f"{ping_url.rstrip('/')}/fail"
+    value = _ask_hidden(f"Its address for 'failed', {what} (Enter: none)", before)
+    return _address(value, "The address for 'failed'") if value else ""
+
+
 def configure() -> None:
     before = load_config() or Config("", "", "", "", "")
     print("Values of the backup (README, Backup). Enter keeps a stored value.")
@@ -533,17 +548,19 @@ def configure() -> None:
         _ask_hidden("Ping address of the message service", before.ping_url),
         "The ping address",
     )
-    if urlsplit(ping_url).hostname == "hc-ping.com":
-        fail_url = f"{ping_url.rstrip('/')}/fail"
-    else:
-        fail_url = _ask_hidden(
-            "Its address for 'failed' (Enter: none)", before.fail_url
-        )
-        if fail_url:
-            fail_url = _address(fail_url, "The address for 'failed'")
-    save_config(
-        Config(endpoint, daily, monthly, key_id, key, public_key, ping_url, fail_url)
+    fail_url = _fail_url(ping_url, before.fail_url, "backup")
+    update_url = _ask_hidden(
+        "Second ping address, for updates (Enter: none)", before.update_ping_url
     )
+    if update_url:
+        update_url = _address(update_url, "The second ping address")
+    if update_url == ping_url:
+        sys.exit("Updates need a ping address of their own. Not saved.")
+    update_fail_url = _fail_url(update_url, before.update_fail_url, "update")
+    values = (endpoint, daily, monthly, key_id, key, public_key)
+    save_config(Config(*values, ping_url, fail_url, update_url, update_fail_url))
+    if not update_url:
+        print("Without a second ping address no e-mail is sent about updates.")
     print(f"Saved in {config_path()}, which only you can read.")
 
 

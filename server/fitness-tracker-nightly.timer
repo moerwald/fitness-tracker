@@ -1,8 +1,8 @@
 [Unit]
-Description=Fitness-Tracker: nightly backup
+Description=Fitness-Tracker: nightly backup and update
 
 [Timer]
-# 01:15 UTC: before the restart after updates (02:30 UTC), far from the updates
+# 01:15 UTC: done before the restart after updates (02:30 UTC), far from the updates
 # in the morning, and on the same date as in Berlin.
 OnCalendar=*-*-* 01:15:00 UTC
 RandomizedDelaySec=5min
