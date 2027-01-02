@@ -14,7 +14,7 @@ import sys
 import warnings
 
 from fitness_tracker import db
-from fitness_tracker.login import MAX_LENGTH, normalised, set_password
+from fitness_tracker.passwords import MAX_LENGTH, normalised, set_password
 
 
 def _ask() -> str:

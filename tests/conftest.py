@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from helpers import Clock, log_in
 
-from fitness_tracker import login
+from fitness_tracker import passwords
 from fitness_tracker.app import create_app
 
 
@@ -13,7 +13,7 @@ from fitness_tracker.app import create_app
 def cheap_hashing(monkeypatch: pytest.MonkeyPatch) -> None:
     """The real hash takes a while. Only here, in the test process: the app has
     no setting for it. The real one is checked in test_login.py."""
-    monkeypatch.setattr(login, "SCRYPT", (2**4, 8, 1))
+    monkeypatch.setattr(passwords, "SCRYPT", (2**4, 8, 1))
 
 
 @pytest.fixture

@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from helpers import PASSPHRASE, Clock, add_exercise, history, log, log_in
 from httpx2 import Client, Response, TransportError
 
-from fitness_tracker import db, login
+from fitness_tracker import db, passwords, sessions
 from fitness_tracker.app import create_app
 
 PROJECT = Path(__file__).parent.parent
@@ -49,7 +49,7 @@ def server(db_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch) -> Fast
     monkeypatch.setenv(SETTING, ADDRESS)
     app = create_app(db_path=db_path, clock=clock)
     with db.connect(db_path) as conn:
-        login.set_password(conn, PASSPHRASE)
+        passwords.set_password(conn, PASSPHRASE)
     return app
 
 
@@ -120,10 +120,10 @@ def test_host_3_cookie_of_a_login_at_the_address_is_sent_only_over_https(
     assert "httponly" in attributes
     assert "samesite=strict" in attributes
     # A browser at https:// sends it back, one at http:// does not.
-    token = response.cookies[login.COOKIE]
+    token = response.cookies[sessions.COOKIE]
     assert (
         device.get(f"https://{ADDRESS}/api/exercises").request.headers["cookie"]
-        == f"{login.COOKIE}={token}"
+        == f"{sessions.COOKIE}={token}"
     )
     assert "cookie" not in device.get("/api/exercises").request.headers
 
@@ -133,9 +133,9 @@ def test_host_3_changes_work_at_the_address_but_not_from_other_websites(
     server: FastAPI, sec_fetch_site: bool
 ) -> None:
     device = through_serve(server)
-    token = log_in_at(device).cookies[login.COOKIE]
+    token = log_in_at(device).cookies[sessions.COOKIE]
     # The browser sends the Secure cookie over HTTPS, which ends at Serve.
-    device.headers["Cookie"] = f"{login.COOKIE}={token}"
+    device.headers["Cookie"] = f"{sessions.COOKIE}={token}"
     if not sec_fetch_site:  # a browser that only sends Origin
         del device.headers["Sec-Fetch-Site"]
 
@@ -199,7 +199,7 @@ def test_host_10_own_computer_works_without_an_address(
         monkeypatch.setenv(SETTING, value)
     app = create_app(db_path, clock)
     with db.connect(db_path) as conn:
-        login.set_password(conn, PASSPHRASE)
+        passwords.set_password(conn, PASSPHRASE)
     for host in ("127.0.0.1:8000", "localhost:8000"):
         device = TestClient(app, base_url=f"http://{host}")
         response = log_in_at(device)
@@ -218,7 +218,7 @@ def test_host_4_data_and_login_are_there_after_a_restart(
     server: FastAPI, db_path: Path, clock: Clock
 ) -> None:
     device = through_serve(server)
-    cookie = f"{login.COOKIE}={log_in_at(device).cookies[login.COOKIE]}"
+    cookie = f"{sessions.COOKIE}={log_in_at(device).cookies[sessions.COOKIE]}"
     device.headers["Cookie"] = cookie
     exercise = add_exercise(device)
     log(device, exercise, note="bleibt")
@@ -332,7 +332,7 @@ def test_host_8_logs_hold_no_password_cookie_or_workout(
     writes is seen."""
     db.migrate(db_path)
     with db.connect(db_path) as conn:
-        login.set_password(conn, PASSPHRASE)
+        passwords.set_password(conn, PASSPHRASE)
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
@@ -353,8 +353,8 @@ def test_host_8_logs_hold_no_password_cookie_or_workout(
                 wait_for(device)
                 device.post("/api/login", json={"password": WRONG_PHRASE})
                 response = device.post("/api/login", json={"password": PASSPHRASE})
-                token = response.cookies[login.COOKIE]
-                device.headers["Cookie"] = f"{login.COOKIE}={token}"
+                token = response.cookies[sessions.COOKIE]
+                device.headers["Cookie"] = f"{sessions.COOKIE}={token}"
                 exercise = device.post("/api/exercises", json={"name": "Geheimzug"})
                 workouts = f"/api/exercises/{exercise.json()['id']}/workouts"
                 body = {

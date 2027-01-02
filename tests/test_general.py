@@ -104,7 +104,7 @@ from datetime import UTC, datetime
 from fastapi.testclient import TestClient
 from fitness_tracker import db
 from fitness_tracker.app import create_app
-from fitness_tracker.login import set_password
+from fitness_tracker.passwords import set_password
 
 assert zoneinfo.TZPATH == ()
 clock = lambda: datetime(2026, 6, 30, 22, tzinfo=UTC)

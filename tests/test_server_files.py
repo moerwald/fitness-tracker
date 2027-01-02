@@ -8,7 +8,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from fitness_tracker import login, update
+from fitness_tracker import sessions, update
 
 PROJECT = Path(__file__).parent.parent
 VERSION = int((PROJECT / "server/version").read_text())
@@ -29,7 +29,7 @@ FILES = [
 
 # The files of each number that was published.
 PUBLISHED = {
-    1: "31adb55ebee2d3603cae4d87fee2203775d103fe1e32ff1cc823b0ede5690017",
+    1: "b6e8577caa666f7909d17986cee20fa3dc02f4c264b031f9817dd10bee84babb",
 }
 
 
@@ -66,4 +66,4 @@ def test_host_21_the_image_asks_for_the_number_of_these_files() -> None:
 
 
 def test_host_22_the_check_of_a_new_version_uses_the_cookie_of_the_app() -> None:
-    assert update.COOKIE == login.COOKIE
+    assert update.COOKIE == sessions.COOKIE

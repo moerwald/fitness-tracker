@@ -4,14 +4,15 @@ import re
 import sqlite3
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Response
-from fastapi.responses import JSONResponse
+from fastapi import Response
 from pydantic import BeforeValidator
 
+from fitness_tracker.db import start_writing
 from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
+from fitness_tracker.routing import feature_router, send_server_time
 from fitness_tracker.time_ranges import in_ranges
-from fitness_tracker.validation import STORED_DAY, Day, InputModel, Model
+from fitness_tracker.validation import Day, InputModel, Model, Saved, is_stored_day
 
 MIN_WEIGHT = 20
 MAX_WEIGHT = 400
@@ -50,7 +51,7 @@ def _check_replaces(value: object) -> float | None:
 
 def _check_stored_day(value: object) -> str:
     """A day that the page has got from the server."""
-    if not isinstance(value, str) or not STORED_DAY.fullmatch(value):
+    if not is_stored_day(value):
         raise ValueError(INVALID_REQUEST)
     return value
 
@@ -83,10 +84,6 @@ class BodyWeight(Stored):
     # The time ranges of the chart, which also has "everything".
     in_3_months: bool
     in_1_year: bool
-
-
-class Saved(Model):
-    id: int
 
 
 class ReplaceError(Error):
@@ -170,8 +167,7 @@ def _store(conn: sqlite3.Connection, own_id: int | None, new: BodyWeightIn) -> S
     return Saved(id=own_id)
 
 
-# JSONResponse: FastAPI's default writes some numbers differently (1e-7).
-router = APIRouter(default_response_class=JSONResponse)
+router = feature_router()
 
 
 @router.get("/api/body-weights")
@@ -183,7 +179,7 @@ def list_body_weights(
         query = "SELECT id, day, weight FROM body_weight ORDER BY day DESC"
         rows = conn.execute(query).fetchall()  # see exercises.list_exercises
     # The page follows midnight with this, also when there is no exercise.
-    response.headers["X-Server-Time"] = str(int(now.timestamp() * 1000))
+    send_server_time(response, now)
     today = berlin_day(now)
     return [
         BodyWeight(
@@ -200,8 +196,7 @@ def list_body_weights(
 def add_body_weight(body: dict[Any, Any], database: Database, today: Today) -> Saved:
     new = read(BodyWeightIn, body, {"today": today})
     with database() as conn:
-        # Nobody else writes between looking at the day and saving.
-        conn.execute("BEGIN IMMEDIATE")
+        start_writing(conn)
         return _store(conn, None, new)
 
 
@@ -212,7 +207,7 @@ def change_body_weight(
     with database() as conn:
         _current(conn, weight_id)  # 404 before anything about the body
         new = read(ChangeIn, body, {"today": today})  # without the write lock
-        conn.execute("BEGIN IMMEDIATE")
+        start_writing(conn)
         current = _current(conn, weight_id)  # it can have changed meanwhile
         if (current.date, current.weight) == (new.date, new.weight):
             return Saved(id=weight_id)  # saved already, as after a lost answer
@@ -225,6 +220,6 @@ def delete_body_weight(weight_id: Id, body: dict[Any, Any], database: Database) 
     with database() as conn:
         _current(conn, weight_id)
         shown = read(ShownIn, body)
-        conn.execute("BEGIN IMMEDIATE")
+        start_writing(conn)
         _require_shown(_current(conn, weight_id), shown)
         conn.execute("DELETE FROM body_weight WHERE id = ?", (weight_id,))

@@ -21,9 +21,11 @@ from fitness_tracker import (
     exercises,
     login,
     progress,
+    sessions,
     workouts,
 )
-from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error
+from fitness_tracker.errors import INVALID_REQUEST, ApiError, error_response
+from fitness_tracker.routing import is_page_file
 
 STATIC = Path(__file__).parent / "static"
 
@@ -68,12 +70,6 @@ def _public_host() -> str:
     return name
 
 
-def _error(
-    message: str, status: int, headers: dict[str, str] | None = None
-) -> JSONResponse:
-    return JSONResponse(Error(message=message).model_dump(), status, headers)
-
-
 def create_app(
     db_path: Path | str | None = None, clock: Callable[[], datetime] = utc_now
 ) -> FastAPI:
@@ -87,7 +83,7 @@ def create_app(
     # For the dependencies in dependencies.py.
     app.state.connect = partial(db.connect, path)
     app.state.clock = clock
-    # For the cookie in login.py.
+    # For the cookie in sessions.py.
     app.state.public_host = public_host
     app.add_middleware(login.OnlyHttp)
 
@@ -95,41 +91,40 @@ def create_app(
     async def protect(request: Request, call_next: RequestResponseEndpoint) -> Response:
         response: Response
         if not allowed_host.fullmatch(request.headers.get("host", "")):
-            response = _error(INVALID_REQUEST, 400)
+            response = error_response(INVALID_REQUEST, 400)
         else:
             try:
                 # In a thread: it reads the database.
                 refusal = await run_in_threadpool(login.refuse, request)
                 response = refusal or await call_next(request)
-                login.renew_cookie(request, response)
+                sessions.renew_cookie(request, response)
             except Exception:
                 # Handled here, so that this answer gets the headers too.
                 logging.getLogger("uvicorn.error").exception("Request failed")
-                response = _error("Fehler auf dem Server.", 500)
+                response = error_response("Fehler auf dem Server.", 500)
         response.headers.update(SECURITY_HEADERS)
         # The page consists of several files. The browser has to ask if they are
         # still current, so that a new file never meets an old one. Everything
         # else holds data and is not stored (LOGIN-12).
-        url_path = request.scope["path"]
-        page_file = url_path == "/" or url_path.startswith("/static/")
+        page_file = is_page_file(request.scope["path"])
         response.headers["Cache-Control"] = "no-cache" if page_file else "no-store"
         return response
 
     @app.exception_handler(ApiError)
     def api_error(request: Request, error: ApiError) -> JSONResponse:
-        return JSONResponse(error.body.model_dump(), error.status, error.headers)
+        return error_response(error.body, error.status, error.headers)
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(
         request: Request, error: RequestValidationError
     ) -> JSONResponse:
-        return _error(INVALID_REQUEST, 422)
+        return error_response(INVALID_REQUEST, 422)
 
     @app.exception_handler(HTTPException)
     def http_error(request: Request, error: HTTPException) -> JSONResponse:
         message = HTTP_MESSAGES.get(error.status_code, INVALID_REQUEST)
         headers = dict(error.headers) if error.headers else None
-        return _error(message, error.status_code, headers)
+        return error_response(message, error.status_code, headers)
 
     app.include_router(login.router)
     app.include_router(exercises.router)

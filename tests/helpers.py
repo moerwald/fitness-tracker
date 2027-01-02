@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
-from fitness_tracker import db, login
+from fitness_tracker import db, passwords, sessions
 
 TODAY = "2026-12-30"
 
@@ -30,7 +30,7 @@ PASSPHRASE = "Hantelbank im Keller 12"
 @cache
 def _stored_hash() -> str:
     """Computed once: one check takes a while."""
-    return login.hash_password(PASSPHRASE)
+    return passwords.hash_password(PASSPHRASE)
 
 
 def log_in(client: TestClient, db_path: Path) -> None:
@@ -43,9 +43,11 @@ def log_in(client: TestClient, db_path: Path) -> None:
             "INSERT OR IGNORE INTO login (id, password_hash) VALUES (1, ?)",
             (_stored_hash(),),
         )
-        token = login.create_session(conn, clock().timestamp(), False, _stored_hash())
+        token = sessions.create_session(
+            conn, clock().timestamp(), False, _stored_hash()
+        )
     assert token is not None
-    client.cookies.set(login.COOKIE, token)
+    client.cookies.set(sessions.COOKIE, token)
 
     def visited_just_now(_request: object) -> None:
         with db.connect(db_path) as conn:

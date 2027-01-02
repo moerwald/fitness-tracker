@@ -4,14 +4,22 @@ import sys
 from collections.abc import Callable
 from typing import Annotated, Any, cast
 
-from fastapi import APIRouter, Response
-from fastapi.responses import JSONResponse
+from fastapi import Response
 from pydantic import BeforeValidator, model_validator
 
+from fitness_tracker.db import start_writing
 from fitness_tracker.dependencies import Database, Id, Now, Today, berlin_day
 from fitness_tracker.errors import INVALID_REQUEST, ApiError, Error, read
 from fitness_tracker.exercises import require_exercise
-from fitness_tracker.validation import STORED_DAY, Day, InputModel, Model, is_text
+from fitness_tracker.routing import feature_router, send_server_time
+from fitness_tracker.validation import (
+    Day,
+    InputModel,
+    Model,
+    Saved,
+    is_stored_day,
+    is_text,
+)
 
 MAX_NOTE_LENGTH = 2000
 MAX_WEIGHT = 1000
@@ -90,7 +98,7 @@ def _check_shown(value: object) -> Content:
     if not isinstance(value, dict):
         raise invalid
     day, note, sets = value.get("date"), value.get("note"), value.get("sets")
-    if not isinstance(day, str) or not STORED_DAY.fullmatch(day):
+    if not is_stored_day(day):
         raise invalid
     if not is_text(note) or not isinstance(sets, list):
         raise invalid
@@ -158,10 +166,6 @@ class Template(Model):
     date: str
     note: str
     sets: list[SetOut]
-
-
-class Saved(Model):
-    id: int
 
 
 class ChangedError(Error):
@@ -262,8 +266,7 @@ def _insert_sets(conn: sqlite3.Connection, workout_id: int, sets: list[SetIn]) -
     )
 
 
-# JSONResponse: FastAPI's default writes some numbers differently (1e-7).
-router = APIRouter(default_response_class=JSONResponse)
+router = feature_router()
 
 
 @router.get("/api/exercises/{exercise_id}/workouts")
@@ -286,7 +289,7 @@ def new_workout_template(
     else:
         sets = [SetOut(weight=None, reps=15) for _ in range(3)]
     # The page follows midnight with this, whatever the phone's clock says.
-    response.headers["X-Server-Time"] = str(int(now.timestamp() * 1000))
+    send_server_time(response, now)
     return Template(date=berlin_day(now).isoformat(), note="", sets=sets)
 
 
@@ -317,8 +320,7 @@ def change_workout(
     with database() as conn:
         _stored(conn, workout_id)  # 404 before anything about the body
         new = read(ChangeIn, body, {"today": today})  # without the write lock
-        # Nobody else writes between looking at the workout and changing it.
-        conn.execute("BEGIN IMMEDIATE")
+        start_writing(conn)
         current = _stored(conn, workout_id)  # it can have changed meanwhile
         if _content(current) == _content(new):
             return Saved(id=workout_id)  # saved already, as after a lost answer
@@ -337,6 +339,6 @@ def delete_workout(workout_id: Id, body: dict[Any, Any], database: Database) -> 
     with database() as conn:
         _stored(conn, workout_id)
         shown = read(ShownIn, body).shown
-        conn.execute("BEGIN IMMEDIATE")
+        start_writing(conn)
         _require_shown(_stored(conn, workout_id), shown, "Es wurde nicht gelöscht.")
         conn.execute("DELETE FROM workout WHERE id = ?", (workout_id,))

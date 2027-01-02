@@ -2,12 +2,11 @@ import sqlite3
 import unicodedata
 from typing import Annotated, Any
 
-from fastapi import APIRouter
-from fastapi.responses import JSONResponse
 from pydantic import BeforeValidator
 
 from fitness_tracker.dependencies import Database, Id
 from fitness_tracker.errors import ApiError, Error, read
+from fitness_tracker.routing import feature_router
 from fitness_tracker.validation import InputModel, Model, is_text
 
 MAX_NAME_LENGTH = 80
@@ -53,8 +52,7 @@ def _duplicate(conn: sqlite3.Connection, key: str) -> ApiError:
     return ApiError(DuplicateError(message=message, existing=existing), 409)
 
 
-# JSONResponse: FastAPI's default writes some numbers differently (1e-7).
-router = APIRouter(default_response_class=JSONResponse)
+router = feature_router()
 
 
 @router.get("/api/exercises")
